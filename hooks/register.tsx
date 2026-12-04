@@ -162,6 +162,8 @@ const tokenTotals = atom({ plugin: 'laterallus-progress', key: 'tokenTotals' } a
 
 const PANE = 'laterallus-timeline'
 const PANE_TITLE = 'Timeline'
+// Quantos encerrados o widget mostra abaixo dos que estão rodando.
+const WIDGET_CLOSED = 3
 
 // Copia o plano atual e cada barra de agente para a linha do tempo, uma linha por
 // atividade (pelo início), sem nunca tirar uma que já esteja lá.
@@ -203,8 +205,10 @@ async function syncTimeline($: EngineInterface): Promise<void> {
 // Abre a aba da linha do tempo; se o app não a colocar na tela, avisa o motivo uma vez.
 let lastOpenFailure: string | null = null
 
+// No app desktop, a aba abre minimizada: vira um widget dentro do session rail, para não
+// tomar a coluna dele. Expandir o widget (ou /timeline) mostra a Timeline completa.
 async function openTimeline($: EngineInterface): Promise<void> {
-  const opened = await $.ui.open({ id: PANE, title: PANE_TITLE }).catch(() => null)
+  const opened = await $.ui.open({ id: PANE, title: PANE_TITLE, placement: 'widget' }).catch(() => null)
   if (opened && !opened.isPlaced && opened.reason !== lastOpenFailure) {
     lastOpenFailure = opened.reason
     void $.ui.toast(`Timeline não abriu: ${opened.reason}. Use /timeline.`)
@@ -1158,6 +1162,50 @@ export const register: Register = on => {
         return { status, items }
       })
       .filter(g => g.items.length > 0)
+
+    if (e.surface === 'desktop' && e.props.placement === 'widget') {
+      // Widget (pane minimizado, no session rail ou num canto do chat): o que roda agora e
+      // os últimos encerrados, uma linha cada. Cliques podem não chegar aqui.
+      const { Box, Text, Svg } = $.ui.resolve(e)
+      const running = groups.find(g => g.status === 'running')?.items ?? []
+      const closed = entries
+        .filter(x => x.status !== 'running')
+        .sort((x, y) => (y.endedAt ?? 0) - (x.endedAt ?? 0))
+        .slice(0, WIDGET_CLOSED)
+      const line = (x: Entry) => (
+        <Box key={x.key} flexDirection="column" gap="xs">
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            {x.row.icon ? (
+              <Svg
+                source={iconSvg(x.row.icon)}
+                alt={iconAlt(x.row.icon)}
+                width={CRAB_PIXELS[0]!.length * ICON_PX}
+                height={CRAB_PIXELS.length * ICON_PX}
+              />
+            ) : null}
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text color={MUTED} bold wrap="truncate">{x.row.name}</Text>
+            </Box>
+            <Text color={statusColor(x.row.mark)} bold>{x.status === 'running' ? x.row.right || statusText(null) : MARK_TEXT[x.row.mark ?? 'ok']}</Text>
+          </Box>
+          {x.status === 'running' ? (
+            <Svg
+              source={barSvg(x.row.ratio, x.row.light, x.row.strong, THIN_BAR_PX, THIN_BAR_PX / 2)}
+              alt={`${x.row.name}: ${Math.round(x.row.ratio * 100)}%`}
+              height={THIN_BAR_PX}
+            />
+          ) : null}
+        </Box>
+      )
+      return (
+        <Box flexDirection="column" gap="sm" paddingX={1} paddingY="sm">
+          <Text color={ON_TRACK} bold>{`Timeline · ${running.length} rodando · ${entries.length - running.length} encerrados`}</Text>
+          {entries.length === 0 ? <Text color={MUTED}>Nenhuma atividade ainda.</Text> : null}
+          {running.map(line)}
+          {closed.map(line)}
+        </Box>
+      )
+    }
 
     if (e.surface === 'desktop') {
       const { Box, Text, Svg } = $.ui.resolve(e)

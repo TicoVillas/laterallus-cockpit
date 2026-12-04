@@ -17,6 +17,8 @@ Uma aba lateral, **Timeline**, abre sozinha e guarda o histórico da sessão: ca
 - uma barra fina de progresso;
 - à direita, o modelo, os tokens e o estado, como `Opus 5.5 - 12.3k tokens - ✓ Success`: `Running` em amarelo enquanto roda, depois `✓ Success` em verde, `✗ Failed` ou `✗ Canceled` em vermelho.
 
+No app desktop, a Timeline abre minimizada: vira um widget dentro do session rail (o painel com Environment, Context e Connectors), para não tomar a coluna dele. O widget mostra quantas atividades estão rodando e encerradas, cada uma em andamento com sua barra e as 3 últimas encerradas, uma linha cada. Expandir o widget, ou rodar `/timeline`, abre a Timeline completa como aba; no terminal ela abre sempre completa.
+
 Se a aba for fechada, `/timeline` abre de novo.
 
 Funciona no app desktop (aba Code) e no terminal.
