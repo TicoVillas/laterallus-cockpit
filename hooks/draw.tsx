@@ -5,6 +5,8 @@ import type { Done, Job, Live, Outcome, Plan, Step, Turn, Usage, Wait, Worker } 
 import { CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
 import { clock, isSilent, levelOf, modelText, pace, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
 import type { Level, Pace } from './core'
+import { filesBody, filesHeader } from './files-view'
+import type { FilesAct, FilesState } from './files-view'
 
 export type View = {
   now: number
@@ -19,6 +21,8 @@ export type View = {
   trail: Done[]
   // When your last request came: what ended before it is history.
   roundFrom: number
+  // null until the first read, or where the folder cannot be read.
+  files: FilesState | null
   folds: Record<string, boolean>
   isDemo: boolean
   hasCost: boolean
@@ -114,7 +118,7 @@ const byEnd = (a: { endedAt: number | null }, b: { endedAt: number | null }) => 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const doneCount = (p: Plan) => p.steps.filter(s => s.status === 'completed').length
 
-export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown) {
+export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown, act: (a: FilesAct) => unknown) {
   const { Box, Text, Button, Svg } = ui
   const isDesktop = surface === 'desktop'
   const tight = isDesktop ? 'xs' : 0
@@ -347,8 +351,11 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
     </Box>
   )
 
+  const files = v.files ? filesBody(ui, isDesktop, v.now, v.files, act) : null
+
   return (
     <Box flexDirection="column" gap={isDesktop ? 'sm' : 0} paddingX={isDesktop ? 1 : 0} paddingY={isDesktop ? 'sm' : 0}>
+      {v.files ? filesHeader(ui, isDesktop, v.files, act) : null}
       {demoLine}
       <Box flexDirection="column" gap={tight}>
         {top}
@@ -363,6 +370,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
         <Box flexDirection="row" flexWrap="wrap" gap="sm">{levels.map(ring)}</Box>
       ) : levels.map(levelLine))}
       {card('tasks', 'Tasks', progress, tasks, false)}
+      {files ? card('files', 'Files', files.count, files.body) : null}
       {agentsCard}
       {jobs.length > 0
         ? card('jobs', 'Background', `${jobs.filter(j => j.endedAt === null).length} running`, jobs.map(j =>

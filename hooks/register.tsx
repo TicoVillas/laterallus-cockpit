@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionCost, SessionContextUsage, SessionRateLimit, Timer } from 'claude-code'
 
-import type { Job, Outcome, Usage, Worker } from '../types'
+import type { FilesView, Job, Outcome, Usage, Worker } from '../types'
 import { probeOpenOutputs, readCodexJobs } from './probes'
 import { applyPlan, codexKind, parseNotice, toolText } from './core'
 import type { Notice } from './core'
@@ -9,6 +9,9 @@ import { COLORS, pickName } from './agents'
 import { demoView, DEMO_MS } from './demo'
 import { band, draw } from './draw'
 import type { View } from './draw'
+import { dirname, FIRST_VIEW, HEAT_MS, ROWS, ROWS_MAX } from './files'
+import { measureDirs, openFile, readFiles } from './files-io'
+import type { FilesAct } from './files-view'
 
 const PANE = 'laterallus-progress'
 const TITLE = 'Cockpit'
@@ -26,6 +29,10 @@ const waits = atom({ plugin: 'laterallus-progress', key: 'waits' } as const, [],
 const trail = atom({ plugin: 'laterallus-progress', key: 'trail' } as const, [], { shape: 'trail-1' })
 const folds = atom({ plugin: 'laterallus-progress', key: 'folds' } as const, {})
 const demoFrom = atom({ plugin: 'laterallus-progress', key: 'demoFrom' } as const, null)
+const files = atom({ plugin: 'laterallus-progress', key: 'files' } as const, null, { shape: 'files-1' })
+const filesView = atom({ plugin: 'laterallus-progress', key: 'filesView' } as const, FIRST_VIEW, { shape: 'files-view-1' })
+const dirSizes = atom({ plugin: 'laterallus-progress', key: 'dirSizes' } as const, {})
+const heat = atom({ plugin: 'laterallus-progress', key: 'heat' } as const, [], { shape: 'heat-1' })
 
 // Keeps those running and the last 100 that ended.
 function capped<T extends { endedAt: number | null }>(list: T[]): T[] {
@@ -82,6 +89,7 @@ async function tick($: EngineInterface): Promise<void> {
   isTicking = true
   try {
     ticks += 1
+    if (ticks % FILES_EVERY === 0) void refreshFiles($).catch(() => {})
     const busy = await isBusy($)
     if (!busy && ticks % 60 !== 0) return
     const t = await stamp($)
@@ -123,12 +131,94 @@ async function followCodex($: EngineInterface, t: number): Promise<void> {
   )
 }
 
+// The Files card reads again after a tool, on a press and every few seconds; reads asked
+// for meanwhile become one more.
+let isReading = false
+let isStale = false
+let isMeasuring = false
+const FILES_EVERY = 10
+
+async function refreshFiles($: EngineInterface): Promise<void> {
+  if (isReading) {
+    isStale = true
+    return
+  }
+  isReading = true
+  try {
+    do {
+      isStale = false
+      const next = await readFiles($, await read($, filesView))
+      // Writing the same again would only redraw.
+      if (JSON.stringify(next) !== JSON.stringify(await read($, files))) await update($, files, () => next)
+    } while (isStale)
+  } finally {
+    isReading = false
+  }
+  void measureFiles($).catch(() => {})
+}
+
+// Sizes the folders in sight that have no size yet.
+async function measureFiles($: EngineInterface): Promise<void> {
+  const f = await read($, files)
+  if (isMeasuring || !f || (await read($, filesView)).column !== 'size') return
+  const known = await read($, dirSizes)
+  const missing = Object.values(f.dirs).flat().filter(n => n.kind === 'dir' && known[n.path] === undefined).map(n => n.path)
+  if (missing.length === 0) return
+  isMeasuring = true
+  try {
+    // One at a time, so that a huge folder holds back only itself; -1 marks one that could
+    // not be measured, so it is not tried again until the person refreshes.
+    for (const dir of missing.slice(0, 60)) {
+      const size = await measureDirs($, f.root, [dir])
+      await update($, dirSizes, all => ({ ...all, [dir]: size[dir] ?? -1 }))
+    }
+  } finally {
+    isMeasuring = false
+  }
+}
+
+let lastPress = { path: '', at: 0 }
+
+async function actOnFiles($: EngineInterface, a: FilesAct): Promise<void> {
+  // The demo's files are not on the disk.
+  if ((await read($, demoFrom)) !== null) return
+  const f = await read($, files)
+  if (typeof a === 'object') {
+    if (a.isDir) {
+      await update($, filesView, v => ({ ...v, selected: a.open, expanded: v.expanded.includes(a.open) ? v.expanded.filter(d => d !== a.open) : [...v.expanded, a.open] }))
+      return refreshFiles($)
+    }
+    // One press selects; a second right after it opens.
+    const t = await $.clock.now()
+    const isDouble = lastPress.path === a.open && t - lastPress.at < 600
+    lastPress = { path: a.open, at: isDouble ? 0 : t }
+    await update($, filesView, v => ({ ...v, selected: a.open }))
+    if (isDouble) await openFile($, a.open)
+    return
+  }
+  if (a === 'refresh') await update($, dirSizes, () => ({}))
+  await update($, filesView, (v): FilesView => {
+    if (a === 'up') return { ...v, root: f ? dirname(f.root) : v.root, limit: ROWS }
+    if (a === 'home') return { ...v, root: null, limit: ROWS }
+    if (a === 'hidden') return { ...v, showHidden: !v.showHidden }
+    if (a === 'column') return { ...v, column: v.column === 'size' ? 'age' : 'size' }
+    if (a === 'live') return { ...v, isLive: !v.isLive }
+    if (a === 'more') return { ...v, limit: Math.min(ROWS_MAX, v.limit + ROWS) }
+    if (a === 'less') return { ...v, limit: ROWS }
+    // Expanding opens the first level, without hidden and ignored folders.
+    if (a === 'fold') return { ...v, expanded: v.expanded.length > 0 || !f ? [] : (f.dirs[f.root] ?? []).filter(n => n.kind === 'dir' && !n.isIgnored && !n.name.startsWith('.')).map(n => n.path) }
+    return v
+  })
+  if (a !== 'more' && a !== 'less' && a !== 'live') await refreshFiles($)
+}
+
 // What the pane and the band draw: the session, or a frame of the demo.
 async function viewOf($: EngineInterface, hasCost: boolean): Promise<View> {
   const at = await read($, now)
   const demo = await read($, demoFrom)
   const shared = { folds: await read($, folds), hasCost }
   if (demo !== null) return { ...demoView(Math.max(0, at - demo), at), ...shared }
+  const f = await read($, files)
   return {
     ...shared,
     isDemo: false,
@@ -143,6 +233,7 @@ async function viewOf($: EngineInterface, hasCost: boolean): Promise<View> {
     waits: await read($, waits),
     trail: await read($, trail),
     roundFrom: await read($, roundFrom),
+    files: f ? { files: f, view: await read($, filesView), sizes: await read($, dirSizes), heat: await read($, heat) } : null,
   }
 }
 
@@ -161,6 +252,7 @@ export const register: Register = (on, options) => {
     } catch {
       // only a display: the session goes on without it
     }
+    void refreshFiles($).catch(() => {})
     void $.ui.open({ id: PANE, title: TITLE }).catch(() => {})
     return started
   })
@@ -369,6 +461,11 @@ export const register: Register = (on, options) => {
       const text = toolText(e.tool, args)
       if (loop) await update($, workers, list => list.map(w => (w.id === loop ? { ...w, action: text, seenAt: t } : w)))
       else await update($, live, l => ({ ...l, action: { id, text, at: t } }))
+      const path = e.tool === 'NotebookEdit' ? args.notebook_path : args.file_path
+      if (typeof path === 'string' && (e.tool === 'Read' || e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit')) {
+        const touched = { path, kind: e.tool === 'Read' ? ('read' as const) : ('write' as const), at: t }
+        await update($, heat, list => [...list.filter(h => h.path !== path && t - h.at < HEAT_MS), touched].slice(-20))
+      }
       const kind = e.tool === 'Bash' ? codexKind(e.command) : null
       if (kind) {
         isCodex = true
@@ -392,6 +489,8 @@ export const register: Register = (on, options) => {
         await update($, live, l => (l.action?.id === id ? { ...l, action: null } : l))
         await update($, trail, list => [...list, { id, text: toolText(e.tool, args), isOk, ms: from ? t - from : 0 }].slice(-5))
       }
+
+      if (e.tool === 'Bash' || e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit') void refreshFiles($).catch(() => {})
 
       const isEdit = isOk && (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit')
       await update($, turn, x => (x && x.endedAt === null ? { ...x, tools: x.tools + 1, edits: x.edits + (isEdit ? 1 : 0), errors: x.errors + (isOk ? 0 : 1) } : x))
@@ -440,7 +539,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const toggle = (key: string, isFolded: boolean) => update($, folds, f => ({ ...f, [key]: isFolded }))
-    return draw($.ui.resolve(e) as never, e.surface, e.props.placement === 'widget', await viewOf($, hasCost), toggle)
+    return draw($.ui.resolve(e) as never, e.surface, e.props.placement === 'widget', await viewOf($, hasCost), toggle, a => actOnFiles($, a).catch(() => {}))
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
