@@ -3,7 +3,8 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import { applyPlan, codexKind, pace, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
 import { demoView } from './demo'
-import type { Worker } from '../types'
+import type { FileNode, Worker } from '../types'
+import { FIRST_VIEW, litRows, openDirs, parseLines, parseStatus, rowsOf, sizeText } from './files'
 
 const T0 = Date.UTC(2026, 11, 22, 12, 0, 0)
 const H = 3_600_000
@@ -99,6 +100,36 @@ describe('rules', () => {
   })
 })
 
+describe('files', () => {
+  test('git status marks files and their folders, from a subfolder of the repository too', () => {
+    const out = ['## main...origin/main [ahead 2, behind 1]', ' M app/src/a.ts', '?? app/new/', 'R  app/b.ts', 'app/old.ts', ' D app/src/gone.ts', '!! app/dist/', ' M other/x.ts', ''].join('\0')
+    const s = parseStatus(out, '/r/app', 'app/')
+    expect(s.branch).toEqual({ head: 'main', hasUpstream: true, ahead: 2, behind: 1 })
+    expect(s.marks.get('/r/app/src/a.ts')).toBe('M')
+    expect(s.marks.get('/r/app/src')).toBe('D')
+    expect(s.marks.get('/r/app/b.ts')).toBe('R')
+    expect(s.untrackedDirs.has('/r/app/new')).toBe(true)
+    expect(s.ignored.has('/r/app/dist')).toBe(true)
+    expect(s.counts).toEqual({ added: 1, modified: 2, deleted: 1 })
+    const l = parseLines('3\t1\tapp/src/a.ts\0-\t-\tapp/src/i.png\x002\t0\t\0app/old.ts\0app/b.ts\0', '/r/app', 'app/')
+    expect(l.get('/r/app/src')).toEqual([3, 1])
+    expect(l.get('/r/app/b.ts')).toEqual([2, 0])
+  })
+
+  test('rows follow the open folders, and a file folded away lights its folder', () => {
+    const n = (path: string, kind: 'dir' | 'file'): FileNode => ({ path, name: path.split('/').at(-1)!, kind, size: 0, mtime: 0, git: null, isIgnored: false, lines: null })
+    const files = { root: '/r', isHome: true, branch: null, counts: { added: 0, modified: 0, deleted: 0 }, dirs: { '/r': [n('/r/.x', 'dir'), n('/r/a', 'dir'), n('/r/z.ts', 'file')], '/r/a': [n('/r/a/b.ts', 'file')] } }
+    const names = (view: object) => rowsOf(files, { ...FIRST_VIEW, ...view }).map(r => r.node.name)
+    expect(names({})).toEqual(['.x', 'a', 'z.ts'])
+    expect(names({ expanded: ['/r/a'], showHidden: false })).toEqual(['a', 'b.ts', 'z.ts'])
+    expect(openDirs('/r', ['/r/a', '/r/c/d', '/q'])).toEqual(['/r/a'])
+    const heat = [{ path: '/r/a/b.ts', kind: 'write' as const, at: 0 }]
+    expect([...litRows(rowsOf(files, FIRST_VIEW), heat, 1_000)]).toEqual([['/r/a', 'write']])
+    expect(litRows(rowsOf(files, FIRST_VIEW), heat, 60_000).size).toBe(0)
+    expect([sizeText(642), sizeText(4_800), sizeText(115_000_000)]).toEqual(['642 B', '4.7 KB', '110 MB'])
+  })
+})
+
 const USAGE = {
   startedAt: T0,
   context: { tokens: 310_000, window: 1_000_000, percent: 31 },
@@ -109,7 +140,7 @@ const USAGE = {
 type On = Parameters<TestBody>[1]
 type Api = Parameters<TestBody>[0]
 
-async function begin($: Api, on: On, openOutputs: () => string = () => '') {
+async function begin($: Api, on: On, stdoutOf: (argv: string[]) => string = () => '') {
   const time = mock.clock(on, { now: T0 })
   on('command.register', () => ({ value: { command: 'cockpit' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -118,7 +149,7 @@ async function begin($: Api, on: On, openOutputs: () => string = () => '') {
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
-  on('process.run', () => ({ value: { exitCode: 0, stdout: openOutputs(), stderr: '' } }) as never)
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: stdoutOf([...(e as { argv: string[] }).argv]), stderr: '' } }) as never)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.turn.start({ text: 'hi', turnId: 't1' })
   return time
@@ -217,6 +248,46 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.press({ key: 'fold-task-history' })
     expect(await ui.find({ type: 'Text', text: /Two · 2\/2 tasks/ })).toBeTruthy()
     expect(await ui.find({ key: 'fold-agent-history' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the Files card shows 15 rows, more on demand, and opens folders: ${surface}`, async ($, on) => {
+    const file = (name: string, kind: 'file' | 'dir' = 'file') => ({ name, kind, size: 2_048, mtimeMs: T0, isLink: false })
+    const ran: string[][] = []
+    on('session.root', () => ({ value: '/work/shop' }) as never)
+    on('fs.list', (_, e) => ({ value: (e as { path: string }).path === '/work/shop' ? [file('src', 'dir'), ...Array.from({ length: 19 }, (_, i) => file(`f${i + 1}.ts`))] : [file('inner.ts')] }) as never)
+    on('tool.call', () => ({ result: {} }) as never)
+    const time = await begin($, on, argv => {
+      ran.push(argv)
+      return argv[0] === 'du' ? `40\t${argv.at(-1)}\n` : argv.includes('status') ? '## main\0 M f2.ts\0' : ''
+    })
+    await time.advance(1_000)
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+    expect(await has(/^shop$/)).toBe(true)
+    expect(await has(/^M:1 $/)).toBe(true)
+    expect(await has(/^15 of 20$/)).toBe(true)
+    expect(await has(/^40 KB$/)).toBe(true)
+    expect(await ui.find({ key: 'open:/work/shop/f15.ts' })).toBeFalsy()
+    await ui.press({ key: 'files-more' })
+    expect(await ui.find({ key: 'open:/work/shop/f15.ts' })).toBeTruthy()
+    await ui.press({ key: 'files-less' })
+    await ui.press({ key: 'open:/work/shop/src' })
+    expect(await ui.find({ key: 'open:/work/shop/src/inner.ts' })).toBeTruthy()
+    await ui.press({ key: 'files-fold' })
+    expect(await ui.find({ key: 'open:/work/shop/src/inner.ts' })).toBeFalsy()
+    // One press on a file selects it; only a second one opens it.
+    const opened = () => ran.some(a => a.join(' ').includes('xdg-open'))
+    await ui.press({ key: 'open:/work/shop/f1.ts' })
+    expect(opened()).toBe(false)
+    await ui.press({ key: 'open:/work/shop/f1.ts' })
+    expect(opened()).toBe(true)
+    await ui.press({ key: 'files-up' })
+    expect(await has(/^work$/)).toBe(true)
+    await ui.press({ key: 'files-home' })
+    expect(await has(/^shop$/)).toBe(true)
     await ui.unmount()
   })
 }

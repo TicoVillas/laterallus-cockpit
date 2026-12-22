@@ -1,6 +1,7 @@
 // A sample session that goes through every state. It never touches the real one.
-import type { Job, Outcome, Plan, Step, Wait, Worker } from '../types'
+import type { FileNode, Files, Job, Outcome, Plan, Step, Wait, Worker } from '../types'
 import type { View } from './draw'
+import { FIRST_VIEW } from './files'
 
 export const DEMO_MS = 75_000
 const S = 1_000
@@ -24,6 +25,27 @@ const ACTIONS: ReadonlyArray<readonly [number, string]> = [
   [46, 'Delete the old build folder'],
   [56, 'Editing panel.tsx'],
 ]
+
+// A sample project: folders first, a few changes, one folder open.
+function demoFiles(now: number): Files {
+  const root = '/demo/cockpit-demo'
+  const node = (dir: string, name: string, size: number, more: Partial<FileNode> = {}): FileNode => ({ path: `${dir}/${name}`, name, kind: 'file', size, mtime: now - size * 1_000, git: null, isIgnored: false, lines: null, ...more })
+  const folder = (name: string, more: Partial<FileNode> = {}) => node(root, name, 0, { kind: 'dir', mtime: 0, ...more })
+  return {
+    root,
+    isHome: true,
+    branch: { head: 'main', hasUpstream: true, ahead: 1, behind: 0 },
+    counts: { added: 1, modified: 2, deleted: 0 },
+    dirs: {
+      [root]: [
+        folder('.git'), folder('docs'), folder('hooks', { git: 'M', lines: [48, 12] }), folder('node_modules', { isIgnored: true }), folder('tests'),
+        node(root, '.gitignore', 642), node(root, 'LICENSE', 1_070), node(root, 'package.json', 2_560, { git: 'M', lines: [2, 1] }), node(root, 'package-lock.json', 11_264), node(root, 'plan.md', 3_300, { git: '?' }),
+        node(root, 'README.md', 112_640), node(root, 'server.mjs', 3_400), node(root, 'theme.css', 5_500), node(root, 'tsconfig.json', 420),
+      ],
+      [`${root}/hooks`]: [node(`${root}/hooks`, 'draw.tsx', 31_000), node(`${root}/hooks`, 'panel.tsx', 8_200, { git: 'M', lines: [46, 11] }), node(`${root}/hooks`, 'register.tsx', 21_000)],
+    },
+  }
+}
 
 // The demo `ms` after it began, with `now` on the real clock.
 export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost'> {
@@ -69,7 +91,21 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost
   const action = isOver ? undefined : ACTIONS.filter(([a]) => is(a)).at(-1)
   const beat = Math.min(ms, 64 * S) / S
 
+  const root = '/demo/cockpit-demo'
+  const heat = [
+    ...(is(0) && !is(4) ? [{ path: `${root}/README.md`, kind: 'read' as const, at: now }] : []),
+    ...(is(8) && !is(16) ? [{ path: `${root}/plan.md`, kind: 'write' as const, at: now }] : []),
+    ...(is(17) && !is(27) ? [{ path: `${root}/hooks/draw.tsx`, kind: 'read' as const, at: now }] : []),
+    ...(is(56) && !isOver ? [{ path: `${root}/hooks/panel.tsx`, kind: 'write' as const, at: now }] : []),
+  ]
+
   return {
+    files: {
+      files: demoFiles(now),
+      view: { ...FIRST_VIEW, expanded: [`${root}/hooks`] },
+      sizes: { [`${root}/.git`]: 1_300_000, [`${root}/docs`]: 456_000, [`${root}/hooks`]: 60_200, [`${root}/node_modules`]: 72_300_000, [`${root}/tests`]: 271_000 },
+      heat,
+    },
     isDemo: true,
     now,
     mainTokens: Math.round(20_000 + beat * 4_000),

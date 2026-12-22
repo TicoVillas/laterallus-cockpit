@@ -27,6 +27,7 @@ Paste into a session with the mod loaded:
 - [ ] "Planned failure" ends in `?` or `✗ exit 3`, never `✓`
 - [ ] The question turns the header to "Waiting for you"
 - [ ] The band shows the current task, a row for each agent at work, and the totals
+- [ ] The Files card shows this project; opening a folder, `Show more` and the buttons at the top work
 - [ ] After your next request, the two agents are in Agent history, and the commands in Task history
 
 ## 3. Automated tests

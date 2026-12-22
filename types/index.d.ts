@@ -63,6 +63,44 @@ export type Wait = { id: string; loop: string | null; text: string; since: numbe
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Usage = { tokens: number | null; window: number; percent: number | null; limits: Limit[]; cost: number | null }
 
+// The Files card.
+export type Listing = readonly { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }[]
+export type FileNode = {
+  path: string
+  name: string
+  kind: 'dir' | 'file' | 'link'
+  size: number
+  mtime: number
+  // git's letter, `?` untracked, `U` in conflict; a folder has the strongest of what it holds.
+  git: string | null
+  isIgnored: boolean
+  // Lines added and removed since the last commit.
+  lines: [number, number] | null
+}
+export type Branch = { head: string; hasUpstream: boolean; ahead: number; behind: number }
+export type Files = {
+  root: string
+  // It is the session's own folder.
+  isHome: boolean
+  // What each folder in sight holds.
+  dirs: Record<string, FileNode[]>
+  branch: Branch | null
+  counts: { added: number; modified: number; deleted: number }
+}
+export type FilesView = {
+  // The folder the person went up to; null follows the session.
+  root: string | null
+  expanded: string[]
+  showHidden: boolean
+  column: 'size' | 'age'
+  limit: number
+  selected: string | null
+  // Light the files Claude and its agents touch.
+  isLive: boolean
+}
+// A file a tool just read or wrote.
+export type Heat = { path: string; kind: 'read' | 'write'; at: number }
+
 declare module 'claude-code' {
   interface PluginState {
     'laterallus-progress': {
@@ -82,6 +120,10 @@ declare module 'claude-code' {
       // The cards the person folded or unfolded; the others follow the default.
       folds: Record<string, boolean>
       demoFrom: number | null
+      files: Shaped<Files | null>
+      filesView: Shaped<FilesView>
+      dirSizes: Record<string, number>
+      heat: Shaped<Heat[]>
     }
   }
 }
