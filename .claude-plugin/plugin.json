@@ -1,9 +1,17 @@
 {
   "name": "laterallus-progress",
-  "version": "0.5.0",
-  "description": "LaterallusCODE: barras de progresso acima do prompt e uma aba Timeline com o histórico de cada plano do Claude, subagente nativo e review do Codex, com etapas, tempos e tempo estimado.",
+  "version": "1.0.0",
+  "description": "Live cockpit for your session: usage, tasks, agents, Codex and background work in a side panel, with a summary band above the prompt.",
   "author": {
     "name": "Tiago Villas"
   },
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "showCost": {
+      "type": "boolean",
+      "title": "Show estimated cost",
+      "description": "Shows Claude Code's dollar estimate. Within your plan's included usage it is not a charge.",
+      "default": false
+    }
+  }
 }

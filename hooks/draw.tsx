@@ -1,0 +1,573 @@
+// The drawing: one tree for every surface. The desktop gets rings and bars in SVG,
+// the others the same lines in text.
+import type { Elements } from 'claude-code'
+import type { Done, Job, Live, Outcome, Plan, Step, Turn, Usage, Wait, Worker } from '../types'
+import { CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
+import { clock, isSilent, levelOf, modelText, pace, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
+import type { Level, Pace } from './core'
+
+export type View = {
+  now: number
+  mainTokens: number
+  live: Live
+  turn: Turn | null
+  usage: Usage | null
+  plans: Plan[]
+  workers: Worker[]
+  jobs: Job[]
+  waits: Wait[]
+  trail: Done[]
+  // When your last request came: what ended before it is history.
+  roundFrom: number
+  folds: Record<string, boolean>
+  isDemo: boolean
+  hasCost: boolean
+}
+type Ui = Pick<Elements['desktop'], 'Box' | 'Text' | 'Button' | 'Svg'>
+
+// Mid tones, readable on light and dark themes.
+const CLAUDE = '#D77757'
+const GREEN = '#4FA866'
+const AMBER = '#CF962F'
+const RED = '#DD5850'
+const BLUE = '#4A8AD0'
+const RAIL = 'rgba(128,128,128,0.28)'
+
+const LEVEL: Record<Level, string> = { ok: CLAUDE, warn: AMBER, high: RED }
+const MARK: Record<Outcome, string> = { running: '●', ok: '✓', fail: '✗', cancel: '–', unknown: '?' }
+const MARK_COLOR: Record<Outcome, string | undefined> = { running: GREEN, ok: GREEN, fail: RED, cancel: undefined, unknown: undefined }
+const JOB: Record<Job['kind'], string> = { shell: 'command', monitor: 'monitor', workflow: 'workflow' }
+const LIMITS: Record<string, string> = { five_hour: '5 hours', seven_day: '7 days', spend_limit: 'Spend' }
+
+const svg = (w: number, h: number, body: string, extra = '') =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"${extra}>${body}</svg>`
+
+// A level's ring; the short mark is where even use would be by now.
+export function ringSvg(percent: number, color: string, even: number | null): string {
+  const r = 18
+  const len = 2 * Math.PI * r
+  const fill = (Math.max(0, Math.min(100, percent)) / 100) * len
+  const arc = fill > 0 ? `<circle cx="22" cy="22" r="${r}" fill="none" stroke="${color}" stroke-width="5" stroke-dasharray="${fill.toFixed(1)} ${len.toFixed(1)}" transform="rotate(-90 22 22)"/>` : ''
+  const mark = even === null ? '' : `<line x1="22" y1="0" x2="22" y2="8" stroke="#8A8880" stroke-width="2.5" transform="rotate(${(even * 360).toFixed(0)} 22 22)"/>`
+  return svg(44, 44, `<circle cx="22" cy="22" r="${r}" fill="none" stroke="${RAIL}" stroke-width="5"/>${arc}${mark}`)
+}
+
+function barSvg(ratio: number, color: string): string {
+  const w = Math.max(0, Math.min(1, ratio)) * 400
+  return svg(400, 4, `<rect width="400" height="4" rx="2" fill="${RAIL}"/><rect width="${w.toFixed(0)}" height="4" rx="2" fill="${color}"/>`, ' preserveAspectRatio="none"')
+}
+
+const workerColor = (w: Worker) => (w.kind === 'codex' ? CODEX_COLOR : COLORS[w.color % COLORS.length]!)
+// Past agents in sight before "Show all".
+const PAST_SHOWN = 5
+// Agents with a row of their own in the band.
+const BAND_SHOWN = 3
+
+const STATE: Record<Outcome, string> = { running: 'Thinking', ok: '✓ Done', fail: '✗ Failed', cancel: '– Stopped', unknown: '? Check the result' }
+
+// What an agent's row says under its bar, in the pane and in the band.
+function describe(w: Worker, now: number): { state: string; stateColor: string | undefined; when: string | null; facts: string | null } {
+  const silent = isSilent(w, now)
+  const isActive = w.endedAt === null
+  const own = w.plan && isActive ? `${doneCount(w.plan)}/${w.plan.steps.length}` : null
+  return {
+    state: !isActive ? STATE[w.status] : silent ? `⚠ No signal for ${clock(now - w.seenAt)}` : (w.action ?? (w.kind === 'codex' ? 'Working' : STATE.running)),
+    stateColor: silent ? AMBER : isActive ? undefined : MARK_COLOR[w.status],
+    when: w.endedAt === null ? null : `${timeOfDay(w.startedAt)}–${timeOfDay(w.endedAt)}`,
+    facts: [own, w.model ? modelText(w.model) : null, w.tokens > 0 ? short(w.tokens) : null].filter(Boolean).join(' · ') || null,
+  }
+}
+
+type Gauge = { key: string; name: string; percent: number | null; level: Level; even: number | null; note: string; isShort: boolean }
+
+function gauges(v: View): Gauge[] {
+  const u = v.usage
+  if (!u) return []
+  const ctx: Gauge = {
+    key: 'context',
+    name: 'Context',
+    percent: u.percent,
+    level: levelOf(u.percent ?? 0),
+    even: null,
+    note: u.tokens === null ? `of ${short(u.window)}` : `${short(u.tokens)} / ${short(u.window)}`,
+    isShort: false,
+  }
+  return [
+    ctx,
+    ...u.limits.map((l): Gauge => {
+      const p: Pace = pace(l, v.now)
+      return { key: l.kind, name: LIMITS[l.kind] ?? l.kind, percent: Math.round(p.used), level: p.level, even: p.even, note: p.text, isShort: p.isShort }
+    }),
+  ]
+}
+
+type Head = { text: string; color: string | undefined }
+
+function headline(v: View, waiting: Wait[], running: number): Head {
+  if (waiting.length > 0) return { text: `Waiting for you ${clock(v.now - Math.min(...waiting.map(w => w.since)))}`, color: AMBER }
+  if (v.turn && v.turn.endedAt === null) return { text: `Working ${clock(v.now - v.turn.startedAt)}`, color: GREEN }
+  if (running > 0) return { text: `${running} in the background`, color: BLUE }
+  return { text: 'Idle', color: undefined }
+}
+
+const byEnd = (a: { endedAt: number | null }, b: { endedAt: number | null }) => (b.endedAt ?? 0) - (a.endedAt ?? 0)
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const doneCount = (p: Plan) => p.steps.filter(s => s.status === 'completed').length
+
+export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown) {
+  const { Box, Text, Button, Svg } = ui
+  const isDesktop = surface === 'desktop'
+  const tight = isDesktop ? 'xs' : 0
+  const since = v.roundFrom
+
+  const waiting = visibleWaits(v.waits, v.now)
+  const owned = new Set(v.workers.flatMap(w => (w.taskId ? [w.taskId] : [])))
+  const allJobs = v.jobs.filter(j => !owned.has(j.id))
+  // What failed, or ended without saying how, stays in sight until your next request; the rest goes to History.
+  const isShown = (x: { endedAt: number | null; status: Outcome }) => x.endedAt === null || ((x.status === 'fail' || x.status === 'unknown') && x.endedAt >= since)
+  const active = v.workers.filter(w => w.endedAt === null)
+  const jobs = allJobs.filter(isShown)
+  const running = active.length + jobs.filter(j => j.endedAt === null).length
+  // The last list stays until another takes its place, finished or not.
+  const plan = v.plans.at(-1) ?? null
+  const head = headline(v, waiting, running)
+  const levels = gauges(v)
+  const isWorking = v.turn !== null && v.turn.endedAt === null
+
+  const pair = (key: string, left: JSX.Element, right: string | null, color?: string) => (
+    <Box key={key} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>{left}</Box>
+      {right ? (
+        <Box flexShrink={0}>
+          <Text color={color} dimColor={!color} tabular>{right}</Text>
+        </Box>
+      ) : null}
+    </Box>
+  )
+  const top = pair(
+    'top',
+    <Text color={head.color} dimColor={!head.color} bold wrap="truncate">{`● ${head.text}`}</Text>,
+    v.live.model ? [modelText(v.live.model), v.live.effort].filter(Boolean).join(' · ') : null,
+  )
+  const action = v.live.action
+  const doing = isWorking && waiting.length === 0
+    ? pair(
+        'doing',
+        <Text wrap="truncate">{action ? action.text : 'Thinking'}</Text>,
+        action && v.now - action.at >= 3_000 ? clock(v.now - action.at) : null,
+      )
+    : null
+
+  const levelLine = (g: Gauge) =>
+    pair(
+      g.key,
+      <Text wrap="truncate">
+        {`${g.name} `}
+        <Text color={LEVEL[g.level]} bold>{g.percent === null ? '–' : `${g.percent}%`}</Text>
+      </Text>,
+      `${g.isShort ? '⚠ ' : ''}${g.note}`,
+      g.isShort ? LEVEL[g.level] : undefined,
+    )
+
+  const stepRow = (s: Step, below: unknown) => {
+    const isNow = s.status === 'in_progress'
+    const isDone = s.status === 'completed'
+    const ms = s.startedAt === null ? null : (s.endedAt ?? v.now) - s.startedAt
+    return (
+      <Box key={s.id} flexDirection="column">
+        {pair(
+          'row',
+          <Text wrap="truncate">
+            <Text color={isNow ? CLAUDE : isDone ? GREEN : undefined} dimColor={!isNow && !isDone}>{isDone ? '✓ ' : isNow ? '● ' : '○ '}</Text>
+            <Text bold={isNow} dimColor={isDone} strikethrough={isDone}>{s.name}</Text>
+          </Text>,
+          ms !== null && (isNow || ms >= 1_000) ? clock(ms) : null,
+        )}
+        {below as JSX.Element}
+      </Box>
+    )
+  }
+  const steps = (max: number, below: (s: Step) => unknown) => {
+    if (!plan) return null
+    const w = windowed(plan.steps, max)
+    return [
+      w.hiddenDone > 0 ? <Text key="done" dimColor>{`✓ ${w.hiddenDone} more done`}</Text> : null,
+      ...w.shown.map(s => stepRow(s, below(s))),
+      w.hiddenNext > 0 ? <Text key="next" dimColor>{`○ ${w.hiddenNext} more to go`}</Text> : null,
+    ]
+  }
+  const progress = plan ? `${doneCount(plan)} of ${plan.steps.length}` : null
+  const demoLine = v.isDemo ? <Text key="demo" size="footnote" color={BLUE} wrap="truncate">Demo · sample data</Text> : null
+
+  if (isWidget) {
+    return (
+      <Box flexDirection="column" gap="xs" paddingX={1} paddingY="sm">
+        {demoLine}
+        {top}
+        {waiting[0] ? <Text color={AMBER} wrap="truncate">{waiting[0].text}</Text> : doing}
+        {pair('plan', <Text bold>Tasks</Text>, progress ?? 'no list')}
+        {steps(5, () => null)}
+        {levels.map(levelLine)}
+        {isWorking && running > 0 ? <Text dimColor>{`${running} in parallel or in the background`}</Text> : null}
+      </Box>
+    )
+  }
+
+  const ring = (g: Gauge) => (
+    <Box key={g.key} flexDirection="row" alignItems="center" gap={1} flexGrow={1}>
+      <Svg source={ringSvg(g.percent ?? 0, LEVEL[g.level], g.even)} alt={`${g.name}: ${g.percent ?? 0}%`} width={34} height={34} />
+      <Box flexDirection="column">
+        <Text size="footnote" dimColor>{g.name}</Text>
+        <Text color={g.level === 'ok' ? undefined : LEVEL[g.level]} bold tabular>{g.percent === null ? '–' : `${g.percent}%`}</Text>
+        <Text size="caption" color={g.isShort ? LEVEL[g.level] : undefined} dimColor={!g.isShort} wrap="truncate">{`${g.isShort ? '⚠ ' : ''}${g.note.replace('resets in', '↻').replace('runs out in', 'out in')}`}</Text>
+      </Box>
+    </Box>
+  )
+
+  // A card: the frame, the title with its count on the right, and the body. With
+  // `canFold`, the title folds it.
+  const card = (key: string, title: string, count: string | null, body: unknown, canFold = true, isFoldedFirst = false) => {
+    const isFolded = canFold && (v.folds[key] ?? isFoldedFirst)
+    const name = <Text bold>{canFold ? `${isFolded ? '▸' : '▾'} ${title}` : title}</Text>
+    return (
+      <Box key={key} flexDirection="column" gap={tight} borderStyle="round" borderColor="promptBorder" paddingX={1} paddingY={isDesktop ? 'xs' : 0}>
+        {pair(
+          'title',
+          canFold ? (
+            <Button key={`fold-${key}`} plain label={isFolded ? `Expand ${title}` : `Collapse ${title}`} onPress={() => void toggle(key, !isFolded)}>
+              {isDesktop ? <Box flexDirection="row">{name}</Box> : name}
+            </Button>
+          ) : name,
+          count,
+        )}
+        {isFolded ? null : (body as JSX.Element)}
+      </Box>
+    )
+  }
+
+  // Under the task, a line for each agent at work; the Agents card has the detail.
+  const workerLine = (w: Worker) => (
+    <Box key={w.id} paddingLeft={2} flexDirection="column">
+      {pair(
+        'line',
+        <Text size="footnote" wrap="truncate">
+          <Text color={workerColor(w)} bold>{w.name}</Text>
+          <Text color={isSilent(w, v.now) ? AMBER : undefined} dimColor={!isSilent(w, v.now)}>{` · ${isSilent(w, v.now) ? 'no signal' : (w.action ?? w.title)}`}</Text>
+        </Text>,
+        clock(v.now - w.startedAt),
+      )}
+    </Box>
+  )
+  const planBody = plan ? steps(10, s => (s.status === 'in_progress' ? active.filter(w => w.step === s.name).map(workerLine) : null)) : null
+
+  // Agents: this round's, working or done, and the earlier ones, which move to Agent history.
+  const isRound = (w: Worker) => w.endedAt === null || w.endedAt >= since
+  const round = [...active, ...v.workers.filter(w => w.endedAt !== null && isRound(w)).sort(byEnd)]
+  const earlier = v.workers.filter(w => !isRound(w)).sort(byEnd)
+  const BAR_CELLS = 24
+  const agentEntry = (w: Worker, i: number, hasBar: boolean) => {
+    const isActive = w.endedAt === null
+    const color = workerColor(w)
+    const { state, stateColor, when, facts } = describe(w, v.now)
+    const ratio = progressOf(w, v.workers, v.now)
+    const barColor = w.status === 'fail' ? RED : color
+    const cells = Math.round(ratio * BAR_CELLS)
+    return (
+      <Box key={w.id} flexDirection="column" gap={tight} marginTop={i > 0 && isDesktop ? 'xs' : 0}>
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          {isDesktop ? <Svg source={iconSvg(w.kind, color)} alt={w.kind === 'codex' ? 'Codex' : 'Agent'} width={ICON_W} height={ICON_H} /> : null}
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text wrap="truncate">
+              <Text color={color} bold>{w.name}</Text>
+              <Text dimColor={!isActive}>{` · ${w.title}`}</Text>
+            </Text>
+          </Box>
+          <Box flexShrink={0}><Text dimColor tabular>{clock((w.endedAt ?? v.now) - w.startedAt)}</Text></Box>
+        </Box>
+        {!hasBar ? null : isDesktop ? (
+          <Svg source={barSvg(ratio, barColor)} alt={isActive ? `${w.name}: working` : `${w.name}: ${state}`} height={4} />
+        ) : (
+          <Text>
+            <Text color={barColor}>{'━'.repeat(cells)}</Text>
+            <Text dimColor>{'─'.repeat(BAR_CELLS - cells)}</Text>
+          </Text>
+        )}
+        {pair(
+          'state',
+          <Text size="footnote" wrap="truncate">
+            <Text color={stateColor} dimColor={!stateColor}>{state}</Text>
+            {when ? <Text dimColor>{` · ${when}`}</Text> : null}
+          </Text>,
+          facts,
+        )}
+      </Box>
+    )
+  }
+  const agentsCard = round.length === 0 ? null : card('agents', 'Agents', active.length > 0 ? `${active.length} working` : `${round.length} done`, round.map((w, i) => agentEntry(w, i, true)))
+  const isAll = v.folds['agents-all'] === true
+
+  type Past = { key: string; title: string; kind: string; status: Outcome; startedAt: number; endedAt: number }
+  const past: Past[] = [
+    ...v.plans.flatMap(p => (p.endedAt === null || p === plan ? [] : [{ key: `p${p.startedAt}`, title: p.title ?? p.steps.at(-1)?.name ?? 'List', kind: `${doneCount(p)}/${p.steps.length} tasks`, status: (p.isCanceled ? 'cancel' : 'ok') as Outcome, startedAt: p.startedAt, endedAt: p.endedAt }])),
+    ...allJobs.flatMap(j => (j.endedAt === null || isShown(j) ? [] : [{ key: j.id, title: j.title, kind: j.note ?? JOB[j.kind], status: j.status, startedAt: j.startedAt, endedAt: j.endedAt }])),
+  ].sort(byEnd)
+
+  const t = v.turn
+  const cost = v.hasCost && v.usage?.cost != null ? v.usage.cost : null
+  const receipt = t
+    ? [
+        plural(t.tools, 'tool call', 'tool calls'),
+        plural(t.edits, 'edit', 'edits'),
+        t.agents > 0 ? plural(t.agents, 'agent', 'agents') : null,
+        cost !== null ? `~$${Math.max(0, cost - t.costFrom).toFixed(2)} of ~$${cost.toFixed(2)}` : null,
+      ].filter(Boolean).join(' · ')
+    : ''
+
+  const tasks = plan ? (
+    <Box flexDirection="column" gap={tight}>
+      {plan.title ? <Text dimColor wrap="truncate">{plan.title}</Text> : null}
+      {isDesktop ? <Svg source={barSvg(doneCount(plan) / plan.steps.length, plan.endedAt === null ? CLAUDE : GREEN)} alt={`${doneCount(plan)} of ${plan.steps.length} tasks`} height={4} /> : null}
+      {planBody}
+    </Box>
+  ) : (
+    <Box flexDirection="column" gap={tight}>
+      <Text dimColor wrap="wrap">
+        {v.trail.length > 0 ? 'No task list for this request. Done so far:' : 'No task list yet. Claude makes one when a request takes several steps.'}
+      </Text>
+      {v.trail.map(d =>
+        pair(
+          d.id,
+          <Text wrap="truncate" dimColor>
+            <Text color={d.isOk ? GREEN : RED}>{d.isOk ? '✓ ' : '✗ '}</Text>
+            {d.text}
+          </Text>,
+          d.ms >= 1_000 ? clock(d.ms) : null,
+        ),
+      )}
+    </Box>
+  )
+
+  return (
+    <Box flexDirection="column" gap={isDesktop ? 'sm' : 0} paddingX={isDesktop ? 1 : 0} paddingY={isDesktop ? 'sm' : 0}>
+      {demoLine}
+      <Box flexDirection="column" gap={tight}>
+        {top}
+        {doing}
+      </Box>
+      {waiting.length > 0 ? (
+        <Box key="waits" flexDirection="column" borderStyle="round" borderColor={AMBER} paddingX={1}>
+          {waiting.map(w => pair(w.id, <Text color={AMBER} wrap="truncate">{w.text}</Text>, clock(v.now - w.since)))}
+        </Box>
+      ) : null}
+      {levels.length === 0 ? null : card('levels', 'Usage', null, isDesktop ? (
+        <Box flexDirection="row" flexWrap="wrap" gap="sm">{levels.map(ring)}</Box>
+      ) : levels.map(levelLine))}
+      {card('tasks', 'Tasks', progress, tasks, false)}
+      {agentsCard}
+      {jobs.length > 0
+        ? card('jobs', 'Background', `${jobs.filter(j => j.endedAt === null).length} running`, jobs.map(j =>
+            pair(
+              j.id,
+              <Text wrap="truncate">
+                <Text color={j.status === 'fail' ? RED : j.status === 'unknown' ? undefined : BLUE}>{`${MARK[j.status]} `}</Text>
+                {j.title}
+                <Text dimColor>{` · ${j.note ?? JOB[j.kind]}`}</Text>
+              </Text>,
+              clock((j.endedAt ?? v.now) - j.startedAt),
+            ),
+          ))
+        : null}
+      {t
+        ? card('turn', isWorking ? 'This turn' : t.isAborted ? 'Last turn, interrupted' : 'Last turn', clock((t.endedAt ?? v.now) - t.startedAt), (
+            <Text dimColor wrap="wrap">
+              {receipt}
+              {t.errors > 0 ? <Text color={RED}>{` · ${plural(t.errors, 'error', 'errors')}`}</Text> : null}
+            </Text>
+          ))
+        : null}
+      {past.length > 0
+        ? card('task-history', 'Task history', String(past.length), past.slice(0, 30).map(x =>
+            pair(
+              x.key,
+              <Text wrap="truncate" dimColor>
+                <Text color={MARK_COLOR[x.status]}>{`${MARK[x.status]} `}</Text>
+                {`${x.title} · ${x.kind}`}
+              </Text>,
+              clock(x.endedAt - x.startedAt),
+            ),
+          ), true, true)
+        : null}
+      {earlier.length > 0
+        ? card('agent-history', 'Agent history', String(earlier.length), [
+            ...(isAll ? earlier : earlier.slice(0, PAST_SHOWN)).map((w, i) => agentEntry(w, i, false)),
+            earlier.length > PAST_SHOWN ? (
+              <Button key="agents-all" plain label={isAll ? 'Show recent agents only' : `Show all ${earlier.length} agents`} onPress={() => void toggle('agents-all', !isAll)} />
+            ) : null,
+          ], true, true)
+        : null}
+    </Box>
+  )
+}
+
+type Row = {
+  key: string
+  icon: 'agent' | 'codex' | 'task'
+  name: string
+  color: string
+  title: string
+  isActive: boolean
+  time: string
+  ratio: number
+  barColor: string
+  state: string
+  stateColor: string | undefined
+  when: string | null
+  facts: string | null
+}
+
+function planRow(p: Plan, v: View): Row {
+  const t = p.endedAt ?? v.now
+  const done = p.steps.filter(s => s.status === 'completed')
+  const at = p.steps.findIndex(s => s.status === 'in_progress')
+  const step = at >= 0 ? p.steps[at] : p.endedAt !== null ? p.steps.at(-1) : p.steps.find(s => s.status === 'pending')
+  const ms = step?.startedAt != null ? (step.endedAt ?? t) - step.startedAt : 0
+  // What is left, at the average of the tasks already done.
+  const timed = done.filter(s => s.startedAt !== null && s.endedAt !== null)
+  let left = ''
+  if (p.endedAt === null && timed.length > 0) {
+    const each = timed.reduce((n, s) => n + s.endedAt! - s.startedAt!, 0) / timed.length
+    const pending = p.steps.filter(s => s.status === 'pending').length
+    left = ` · ~${clock(pending * each + (at >= 0 ? Math.max(0, each - ms) : 0))} left`
+  }
+  const isActive = p.endedAt === null
+  return {
+    key: 'tasks',
+    icon: 'task',
+    name: 'Tasks',
+    color: CLAUDE,
+    title: step?.name ?? '',
+    isActive,
+    time: `${clock(ms)} / ${clock(t - p.startedAt)}`,
+    ratio: done.length / p.steps.length,
+    barColor: isActive ? CLAUDE : GREEN,
+    state: isActive ? `${done.length} of ${p.steps.length}${left}` : p.isCanceled ? STATE.cancel : STATE.ok,
+    stateColor: isActive || p.isCanceled ? undefined : GREEN,
+    when: isActive ? null : `${done.length} of ${p.steps.length}`,
+    facts: v.live.model ? modelText(v.live.model) : null,
+  }
+}
+
+function workerRow(w: Worker, v: View): Row {
+  const color = workerColor(w)
+  return {
+    key: w.id,
+    icon: w.kind,
+    name: w.name,
+    color,
+    title: w.title,
+    isActive: w.endedAt === null,
+    time: clock((w.endedAt ?? v.now) - w.startedAt),
+    ratio: progressOf(w, v.workers, v.now),
+    barColor: w.status === 'fail' ? RED : color,
+    ...describe(w, v.now),
+  }
+}
+
+// The band above the prompt: a row for the task list and for each agent at work, and the
+// session's totals. A kind with nobody at work keeps the last one of this round; earlier
+// rounds are History's.
+export function band(ui: Ui, isRich: boolean, v: View, below: unknown) {
+  const { Box, Text, Svg } = ui
+  const plan = v.plans.at(-1)
+  const crew = (kind: Worker['kind']) => {
+    const mine = v.workers.filter(w => w.kind === kind)
+    const busy = mine.filter(w => w.endedAt === null)
+    const last = mine.filter(w => w.endedAt !== null && w.endedAt >= v.roundFrom).sort(byEnd).slice(0, 1)
+    return { mine, busy, shown: busy.length > 0 ? busy : last }
+  }
+  const agents = crew('agent')
+  const codex = crew('codex')
+  // Those at work come first; past three, the rest are a count and the pane lists them all.
+  const crewed = [...agents.shown, ...codex.shown].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null))
+  const more = crewed.slice(BAND_SHOWN).filter(w => w.endedAt === null).length
+  const rows = [
+    ...(plan && plan.steps.length > 0 && (plan.endedAt === null || plan.endedAt >= v.roundFrom) ? [planRow(plan, v)] : []),
+    ...crewed.slice(0, BAND_SHOWN).map(w => workerRow(w, v)),
+  ]
+  // Running / ended / total, and the tokens spent.
+  const total = (running: number, all: number, tokens: number) => `${running} / ${all - running} / ${all}${tokens > 0 ? ` (${short(tokens)} tokens)` : ''}`
+  const sum = (list: Worker[]) => list.reduce((n, w) => n + w.tokens, 0)
+  const totals = [
+    { kind: 'task', name: 'Tasks', color: CLAUDE, text: total(v.plans.filter(p => p.endedAt === null).length, v.plans.length, v.mainTokens) },
+    { kind: 'agent', name: 'Agents', color: COLORS[0], text: total(agents.busy.length, agents.mine.length, sum(agents.mine)) },
+    { kind: 'codex', name: 'Codex', color: CODEX_COLOR, text: total(codex.busy.length, codex.mine.length, sum(codex.mine)) },
+  ] as const
+
+  if (!isRich) {
+    const CELLS = 16
+    return (
+      <Box flexDirection="column">
+        {rows.map(r => {
+          const n = Math.round(r.ratio * CELLS)
+          return (
+            <Text key={r.key} wrap="truncate">
+              <Text color={r.color} bold>{r.name}</Text>
+              {` · ${r.title} `}
+              <Text color={r.barColor}>{'━'.repeat(n)}</Text>
+              <Text dimColor>{'─'.repeat(CELLS - n)}</Text>
+              <Text color={r.stateColor} dimColor={!r.stateColor}>{` ${r.state}`}</Text>
+              <Text dimColor>{` · ${[r.facts, r.time].filter(Boolean).join(' · ')}`}</Text>
+            </Text>
+          )
+        })}
+        {more > 0 ? <Text key="more" dimColor>{`+${more} working`}</Text> : null}
+        <Text key="totals" wrap="truncate" dimColor>{totals.map(x => `${x.name} ${x.text}`).join('   ')}</Text>
+        {below as JSX.Element}
+      </Box>
+    )
+  }
+  const align = ['flex-start', 'center', 'flex-end'] as const
+  const line = (left: JSX.Element, right: string | null) => (
+    <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>{left}</Box>
+      {right ? <Box flexShrink={0}><Text size="footnote" dimColor tabular>{right}</Text></Box> : null}
+    </Box>
+  )
+  return (
+    <Box flexDirection="column" gap="sm" paddingX={1} paddingY="sm">
+      {rows.map(r => (
+        <Box key={r.key} flexDirection="row" alignItems="center" gap={2}>
+          <Box flexShrink={0}>
+            <Svg source={iconSvg(r.icon, r.color)} alt={r.icon === 'codex' ? 'Codex' : r.icon === 'task' ? 'Tasks' : 'Agent'} width={ICON_W} height={ICON_H} />
+          </Box>
+          <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap="xs">
+            {line(
+              <Text size="footnote" wrap="truncate">
+                <Text color={r.color} bold>{r.name}</Text>
+                <Text dimColor={!r.isActive}>{` · ${r.title}`}</Text>
+              </Text>,
+              r.time,
+            )}
+            <Svg source={barSvg(r.ratio, r.barColor)} alt={`${r.name}: ${r.state}`} height={4} />
+            {line(
+              <Text size="footnote" wrap="truncate">
+                <Text color={r.stateColor} dimColor={!r.stateColor}>{r.state}</Text>
+                {r.when ? <Text dimColor>{` · ${r.when}`}</Text> : null}
+              </Text>,
+              r.facts,
+            )}
+          </Box>
+        </Box>
+      ))}
+      {more > 0 ? <Text key="more" size="footnote" dimColor>{`+${more} working`}</Text> : null}
+      <Box key="totals" flexDirection="row" alignItems="center">
+        {totals.map((x, i) => (
+          <Box key={x.kind} width="33%" flexDirection="row" alignItems="center" justifyContent={align[i]} gap={1}>
+            <Svg source={iconSvg(x.kind, x.color)} alt={x.name} width={ICON_W} height={ICON_H} />
+            <Text size="footnote" dimColor tabular>{x.text}</Text>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  )
+}
