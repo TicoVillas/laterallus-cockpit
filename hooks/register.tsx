@@ -14,7 +14,7 @@ import { measureDirs, openFile, readFiles } from './files-io'
 import type { FilesAct } from './files-view'
 
 const PANE = 'laterallus-progress'
-const TITLE = 'Cockpit'
+const TITLE = 'Laterallus Cockpit'
 
 const now = atom({ plugin: 'laterallus-progress', key: 'now' } as const, 0)
 const mainTokens = atom({ plugin: 'laterallus-progress', key: 'mainTokens' } as const, 0)
@@ -243,7 +243,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     try {
-      await $.command.register({ name: 'cockpit', description: 'Open the session cockpit; `demo` plays every state with sample data', argumentHint: '[demo | stop]', immediate: true })
+      await $.command.register({ name: 'cockpit', description: 'Open Laterallus Cockpit; `demo` plays every state with sample data', argumentHint: '[demo | stop]', immediate: true })
       await stamp($)
       const u = await $.session.usage()
       await update($, usage, () => toUsage(u))
@@ -269,7 +269,7 @@ export const register: Register = (on, options) => {
     }
     const opened = await $.ui.open({ id: PANE, title: TITLE })
     if (word === 'demo' && opened.isPlaced) return { text: `Playing a ${DEMO_MS / 1000}-second demo with sample data. /cockpit stop ends it early.` }
-    return { text: opened.isPlaced ? 'Cockpit opened.' : `The cockpit did not open: ${opened.reason}` }
+    return { text: opened.isPlaced ? `${TITLE} opened.` : `${TITLE} did not open: ${opened.reason}` }
   })
 
   // A new conversation starts from zero; the limits are the account's and stay.
@@ -544,7 +544,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const v = await viewOf($, hasCost)
-    if (v.plans.length === 0 && v.workers.length === 0) return next(e)
+    if (v.plans.length === 0 && v.workers.length === 0 && v.mainTokens === 0) return next(e)
     // With a question open there, the engine takes only plain rows, its own below them.
     const below = e.props.hasSurvey ? await next(e) : null
     return band($.ui.resolve(e) as never, e.surface === 'desktop' && !e.props.hasSurvey, v, below)

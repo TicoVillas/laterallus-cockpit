@@ -1,6 +1,6 @@
 {
   "name": "laterallus-progress",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Live cockpit for your session: usage, tasks, files, agents, Codex and background work in a side panel, with a summary band above the prompt.",
   "author": {
     "name": "Tiago Villas"
