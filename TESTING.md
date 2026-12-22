@@ -1,0 +1,34 @@
+# Testing the cockpit
+
+## 1. Demo (75 seconds, no tokens)
+
+Run `/cockpit demo`. Your real session is not touched.
+
+| Time | What you see |
+| --- | --- |
+| 0:00 | A list of 6 tasks, the first in progress; one earlier agent in Agent history |
+| 0:17 | Two agents in Agents, their bars filling from the left |
+| 0:23 | "No signal" on one agent; Codex joins |
+| 0:32 | A server and tests in Background |
+| 0:40 | A test ends in `?`; the 7-day limit gets ⚠ |
+| 0:43 | The build ends in `✗ exit 1` |
+| 0:46 | "Waiting for you" in amber |
+| 1:04 | 6 of 6, green |
+| 1:15 | Back to your session |
+
+## 2. Real run
+
+Paste into a session with the mod loaded:
+
+> Cockpit test; change no files. Make a list of 5 tasks and update each as it starts and ends: (1) run `sleep 8; exit 3` in the background, described as "Planned failure"; (2) run `sleep 45` in the background, described as "Fake server"; (3) start two agents in parallel, one that runs `sleep 10` and one that runs `sleep 25`; (4) run `sleep 15` in the foreground; (5) ask me a question with two options. After my answer, say "done".
+
+- [ ] The list shows up at once and its count advances
+- [ ] Both agent bars fill from the left and are full only when the agent ends
+- [ ] "Planned failure" ends in `?` or `✗ exit 3`, never `✓`
+- [ ] The question turns the header to "Waiting for you"
+- [ ] The band shows the current task, a row for each agent at work, and the totals
+- [ ] After your next request, the two agents are in Agent history, and the commands in Task history
+
+## 3. Automated tests
+
+`claude plugin test <mod folder>`

@@ -1,78 +1,321 @@
-import { expect, test } from 'claude-code/testing'
+import { describe, expect, mock, test } from 'claude-code/testing'
 
-const PANE = {
-  plugin: 'laterallus-progress',
-  component: 'Pane',
-  requestId: 'laterallus-timeline',
-  props: {
-    title: 'Timeline',
-    isFocused: false,
-    bodyColumns: 40,
-    placement: 'widget',
-    anchoredEdges: [],
-    scroll: { offset: 0, bodyRows: 20 },
-    view: {},
-  },
-} as const
+import type { TestBody } from 'claude-code/testing'
+import { applyPlan, codexKind, pace, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
+import { demoView } from './demo'
+import type { Worker } from '../types'
 
-test('a Timeline abre minimizada, como widget do session rail', async ($, on) => {
-  const opens: unknown[] = []
-  on('command.register', () => ({ value: { command: 'timeline' } }))
-  on('ui.open', (_, e) => {
-    opens.push(e)
-    return { value: { isPlaced: true } }
+const T0 = Date.UTC(2026, 11, 22, 12, 0, 0)
+const H = 3_600_000
+const pane = (placement: 'dock' | 'widget') =>
+  ({
+    plugin: 'laterallus-progress',
+    component: 'Pane',
+    requestId: 'laterallus-progress',
+    props: { title: 'Cockpit', isFocused: false, bodyColumns: 48, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  }) as const
+
+describe('rules', () => {
+  test('a limit that runs out before it resets warns; one that lasts shows its reset', () => {
+    const at = (h: number) => new Date(T0 + h * H).toISOString()
+    // 2h30 of 5h gone, 80% used: 38 minutes left at this rate.
+    const short = pace({ kind: 'five_hour', percentUsed: 80, resetsAt: at(2.5) }, T0)
+    expect(short.isShort).toBe(true)
+    expect(short.text).toBe('runs out in ~38m')
+    const fine = pace({ kind: 'five_hour', percentUsed: 40, resetsAt: at(2.5) }, T0)
+    expect(fine.isShort).toBe(false)
+    expect(fine.even).toBe(0.5)
+    expect(fine.text).toBe('resets in 2h 30m')
+    // Early in the window: no projection, however high the rate.
+    expect(pace({ kind: 'five_hour', percentUsed: 35, resetsAt: at(4.9) }, T0).isShort).toBe(false)
+    expect(pace({ kind: 'five_hour', percentUsed: 90, resetsAt: at(-1) }, T0).text).toBe('reset')
+    expect(pace({ kind: 'seven_day', percentUsed: 5 }, T0).text).toBe('')
+    expect(span(51 * H)).toBe('2d 3h')
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
 
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  test('a command never shows its arguments', () => {
+    expect(toolText('Bash', { command: 'curl -H "Authorization: Bearer abc" x' })).toBe('Running curl')
+    expect(toolText('Bash', { command: 'TOKEN=abc deploy' })).toBe('Running a command')
+    expect(toolText('Bash', { command: 'x', description: 'Run the tests' })).toBe('Run the tests')
+    expect(toolText('Read', { file_path: '/a/b/c.ts' })).toBe('Reading c.ts')
+    expect(toolText('WebFetch', { url: 'https://example.com/x?token=1' })).toBe('Reading example.com')
+    expect(toolText('WebFetch', { url: 'https://user:secret@example.com' })).toBe('Reading a page')
+  })
 
-  expect(opens.length).toBeGreaterThan(0)
-  expect((opens[0] as { placement?: string }).placement).toBe('widget')
+  test('the desktop plan advances, ends and gives way to another', () => {
+    const U = 'mcp__ccd_turn__update_plan'
+    const items = (a: string, b: string) => [{ content: a, status: 'in_progress' }, { content: b, status: 'pending' }]
+    let p = applyPlan([], U, { items: items('A', 'B'), scope: 'first_task' }, null, 1)
+    p = applyPlan(p, U, { advance: true }, null, 2)
+    expect(p[0]!.steps.map(s => s.status)).toEqual(['completed', 'in_progress'])
+    const next = applyPlan(p, U, { items: items('C', 'D'), scope: 'new_task' }, null, 3)
+    expect(next.length).toBe(2)
+    expect(next[0]!.isCanceled).toBe(true)
+    const done = applyPlan(p, 'mcp__ccd_turn__wrap_up', {}, null, 4)
+    expect(done[0]!.endedAt).toBe(4)
+    expect(applyPlan(done, 'Read', {}, null, 5)).toBe(done)
+  })
+
+  test('the list keeps its times and, when long, never hides the current task', () => {
+    const t = (status: string) => [{ content: 'A', status: 'completed' }, { content: 'B', status }]
+    const a = applyPlan([], 'TodoWrite', { todos: t('in_progress') }, null, 10)
+    const b = applyPlan(a, 'TodoWrite', { todos: t('completed') }, null, 50)
+    expect(b[0]!.steps[1]).toEqual({ id: 's1', name: 'B', status: 'completed', startedAt: 10, endedAt: 50 })
+    const long = Array.from({ length: 20 }, (_, i) => ({ id: `${i}`, name: `${i}`, status: i < 12 ? 'completed' : i === 12 ? 'in_progress' : 'pending', startedAt: null, endedAt: null }) as const)
+    const w = windowed([...long], 5)
+    expect(w.hiddenDone).toBe(11)
+    expect(w.shown.map(s => s.name)).toEqual(['11', '12', '13', '14', '15'])
+    expect(w.hiddenNext).toBe(4)
+  })
+
+  test('an agent bar only moves forward, and only a finished one is full', () => {
+    const w = { id: 'a', kind: 'agent', name: 'A', color: 0, title: 't', model: null, tokens: 0, action: null, seenAt: 0, startedAt: 100_000, endedAt: null, status: 'running', step: null, plan: null, jobId: null, taskId: null } as Worker
+    const at = [0, 5, 20, 60, 600].map(s => progressOf(w, [w], 100_000 + s * 1_000))
+    expect(at[0]).toBe(0)
+    for (let i = 1; i < at.length; i++) expect(at[i]!).toBeGreaterThan(at[i - 1]!)
+    expect(at.at(-1)!).toBeLessThan(0.91)
+    // Paced by the agents before it, not by one that ends meanwhile.
+    const quick = { ...w, id: 'b', startedAt: 0, endedAt: 12_000, status: 'ok' } as Worker
+    expect(progressOf(w, [quick, w], 112_000)).toBeGreaterThan(progressOf(w, [w], 112_000))
+    expect(progressOf(w, [{ ...quick, endedAt: 101_000 }, w], 112_000)).toBe(progressOf(w, [w], 112_000))
+    expect(progressOf({ ...w, endedAt: 101_000, status: 'ok' }, [], 0)).toBe(1)
+    // Its own task list is exact.
+    const steps = (['completed', 'in_progress', 'pending', 'pending'] as const).map((status, i) => ({ id: `${i}`, name: `${i}`, status, startedAt: null, endedAt: null }))
+    expect(progressOf({ ...w, plan: { title: null, steps, startedAt: 0, endedAt: null, isCanceled: false } }, [], 900_000)).toBe(0.25)
+  })
+
+  test('notices, Codex and requests', () => {
+    expect(parseNotice('<task-id>b1</task-id><status>failed</status><summary>x failed (exit code 2)</summary>')).toEqual({ id: 'b1', status: 'fail', note: 'exit 2' })
+    expect(parseNotice('hi')).toBeNull()
+    expect(codexKind('node "/x/codex-companion.mjs" review --wait')).toBe('review')
+    expect(codexKind('cd /x && node "/a b/codex-companion.mjs" task --write')).toBe('rescue')
+    expect(codexKind('node /x/codex-companion.mjs task-resume-candidate')).toBeNull()
+    // A script that only mentions it is not a run.
+    expect(codexKind('cat > t.ts <<E\nexpect(kind(\'node "/x/codex-companion.mjs" review\'))\nE')).toBeNull()
+    const w = { id: 'a', loop: null, text: 't', since: 0, isJudging: false }
+    expect(visibleWaits([w], 500).length).toBe(0)
+    expect(visibleWaits([w], 2_000).length).toBe(1)
+    expect(visibleWaits([{ ...w, isJudging: true }], 9_000).length).toBe(0)
+  })
 })
 
-const T0 = Date.UTC(2026, 11, 4, 12, 0, 0)
-
-const plan = {
-  steps: [
-    { id: '1', name: 'Lendo o código', status: 'in_progress', startedAt: T0, endedAt: null },
-    { id: '2', name: 'Testando', status: 'pending', startedAt: null, endedAt: null },
-  ],
+const USAGE = {
   startedAt: T0,
-  endedAt: null,
+  context: { tokens: 310_000, window: 1_000_000, percent: 31 },
+  rateLimits: [{ kind: 'five_hour', percentUsed: 80, resetsAt: new Date(T0 + 2.5 * H).toISOString() }],
+  cost: { usd: 1.5 },
 }
 
-const agent = (n: number) => ({
-  id: `a${n}`,
-  philosopher: `Agente ${n}`,
-  color: 0,
-  description: `Tarefa ${n}`,
-  startedAt: T0 - 60_000 * (n + 1),
-  endedAt: T0 - 60_000 * n,
-  failed: false,
-  tools: 3,
-  plan: null,
-})
+type On = Parameters<TestBody>[1]
+type Api = Parameters<TestBody>[0]
 
-const TIMELINE = [
-  { key: 't1', kind: 'task', startedAt: T0, activity: plan, agent: null },
-  ...[1, 2, 3, 4].map(n => ({ key: `g${n}`, kind: 'agent', startedAt: T0 - 60_000 * (n + 1), activity: null, agent: agent(n) })),
-]
+async function begin($: Api, on: On, openOutputs: () => string = () => '') {
+  const time = mock.clock(on, { now: T0 })
+  on('command.register', () => ({ value: { command: 'cockpit' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.usage', () => ({ value: USAGE }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: openOutputs(), stderr: '' } }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  return time
+}
 
-test('o widget mostra o que roda e só os 3 últimos encerrados; expandida, a Timeline é completa', async ($, on) => {
-  on('state.get', (_, e) => (e.key === 'timeline' ? { value: { value: TIMELINE, version: 1 } } : { value: { value: undefined, version: 0 } }))
+for (const surface of ['desktop', 'terminal', 'vscode', 'mobile'] as const) {
+  test(`shows limits, tasks, an agent and a background command: ${surface}`, async ($, on) => {
+    on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: 'ag1' }))
+    on('tool.call', (_, e) => (e.tool === 'Bash' ? { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1', backgroundOutputPath: '/t/b1.output' } } : { result: {} }) as never)
+    await begin($, on)
+    await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'Read', activeForm: 'Reading it all', status: 'in_progress' }, { content: 'Test', activeForm: 'Testing', status: 'pending' }] } as never)
+    await $.agent.spawn({ tool_use_id: 'x', prompt: 'p', description: 'Map hooks', subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-6' } as never)
+    await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Local server', run_in_background: true } as never)
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^Timeline ·/ }))?.text).toBe('Timeline · 1 rodando · 4 encerrados')
-  expect(await ui.find({ type: 'Text', text: /Lendo o código/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /Tarefa 1/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /Tarefa 3/ })).toBeTruthy()
-  // O 4º encerrado e os grupos da versão completa ficam fora do widget.
-  expect(await ui.find({ type: 'Text', text: /Tarefa 4/ })).toBeFalsy()
-  expect(await ui.find({ type: 'Text', text: /^Running ·/ })).toBeFalsy()
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    expect(await ui.find({ type: 'Text', text: /Working/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /31%/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /out in ~38m/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Reading it all/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Map hooks/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Local server/ })).toBeTruthy()
+    // Cost is off by default.
+    expect(await ui.find({ type: 'Text', text: /~\$/ })).toBeFalsy()
+    // The agent has a line under its task and the detail in Agents.
+    expect(await ui.find({ type: 'Text', text: /^1 working$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Sonnet 5.6/ })).toBeTruthy()
+    await ui.unmount()
+
+    const small = await $.ui.mount({ ...pane('widget'), surface })
+    expect(await small.find({ type: 'Text', text: /Context/ })).toBeTruthy()
+    await small.unmount()
+  })
+}
+
+test('a command that ended unannounced is found by the probe, and its result corrects it', async ($, on) => {
+  let open = '/t/b1.output\n'
+  on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1', backgroundOutputPath: '/t/b1.output' } }) as never)
+  const time = await begin($, on, () => open)
+  await $.tool.call({ tool: 'Bash', command: 'sleep 9', description: 'Wait' } as never)
+  await time.advance(12_000)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Background/ })).toBeTruthy()
+  open = ''
+  await time.advance(12_000)
+  // It ended, but nobody said whether it worked: neutral, in sight, never a ✓.
+  expect(await ui.find({ type: 'Text', text: /Wait · ended, check the result/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^\? $/ })).toBeTruthy()
+  // A result that comes later corrects it.
+  await $.prompt.submit({ text: '<task-notification><task-id>b1</task-id><status>failed</status><summary>failed (exit code 1)</summary></task-notification>', origin: { kind: 'task-notification' } } as never)
+  expect(await ui.find({ type: 'Text', text: /Wait · exit 1/ })).toBeTruthy()
   await ui.unmount()
-
-  const full = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'dock', anchoredEdges: undefined } })
-  expect(await full.find({ type: 'Text', text: /^Running · 1/ })).toBeTruthy()
-  expect(await full.find({ type: 'Text', text: /Tarefa 4/ })).toBeTruthy()
-  await full.unmount()
 })
+
+test('a permission request shows while it waits and goes when the call runs', async ($, on) => {
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('tool.call', () => ({ result: {} }) as never)
+  const time = await begin($, on)
+  await $.tool.check({ tool: 'Bash', input: { command: 'rm x', description: 'Delete x' }, tool_use_id: 'u1' } as never)
+  await time.advance(3_000)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Waiting for you/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Delete x/ })).toBeTruthy()
+  await $.tool.call({ tool: 'Bash', command: 'rm x', description: 'Delete x', tool_use_id: 'u1' } as never)
+  expect(await ui.find({ type: 'Text', text: /Waiting for you/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the task list is always in sight: ${surface}`, async ($, on) => {
+    on('tool.call', () => ({ result: {} }) as never)
+    await begin($, on)
+    for (const placement of ['dock', 'widget'] as const) {
+      const ui = await $.ui.mount({ ...pane(placement), surface })
+      expect(await ui.find({ type: 'Text', text: /^Tasks$/ })).toBeTruthy()
+      await ui.unmount()
+    }
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    expect(await ui.find({ type: 'Text', text: /No task list yet/ })).toBeTruthy()
+    // With no list, the card follows the actions.
+    await $.tool.call({ tool: 'Read', file_path: '/x/guide.md' } as never)
+    expect(await ui.find({ type: 'Text', text: /Reading guide.md/ })).toBeTruthy()
+    // A list comes in at once, advances, and stays after its end and the next request.
+    const todos = (a: string, b: string) => [{ content: 'One', status: a }, { content: 'Two', status: b }]
+    await $.tool.call({ tool: 'TodoWrite', todos: todos('in_progress', 'pending') } as never)
+    expect(await ui.find({ type: 'Text', text: /^0 of 2$/ })).toBeTruthy()
+    await $.tool.call({ tool: 'TodoWrite', todos: todos('completed', 'in_progress') } as never)
+    expect(await ui.find({ type: 'Text', text: /^1 of 2$/ })).toBeTruthy()
+    await $.tool.call({ tool: 'TodoWrite', todos: todos('completed', 'completed') } as never)
+    await $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+    await $.prompt.submit({ text: 'another', origin: { kind: 'composer' } } as never)
+    await $.turn.start({ text: 'another', turnId: 't2' })
+    expect(await ui.find({ type: 'Text', text: /^2 of 2$/ })).toBeTruthy()
+    // Once another list takes its place, it is in Task history.
+    expect(await ui.find({ key: 'fold-task-history' })).toBeFalsy()
+    await $.tool.call({ tool: 'TodoWrite', todos: todos('in_progress', 'pending') } as never)
+    await ui.press({ key: 'fold-task-history' })
+    expect(await ui.find({ type: 'Text', text: /Two · 2\/2 tasks/ })).toBeTruthy()
+    expect(await ui.find({ key: 'fold-agent-history' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('a card folds; Tasks does not', async ($, on) => {
+  await begin($, on)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^31%$/ })).toBeTruthy()
+  await ui.press({ key: 'fold-levels' })
+  expect(await ui.find({ type: 'Text', text: /^31%$/ })).toBeFalsy()
+  expect(await ui.find({ key: 'fold-tasks' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('the demo plays and gives the real session back', async ($, on) => {
+  const time = await begin($, on)
+  await $.command.run({ command: 'cockpit', args: 'demo' } as never)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    expect(await ui.find({ type: 'Text', text: /Demo · sample data/ })).toBeTruthy()
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  await time.advance(50_000)
+  expect(await ui.find({ type: 'Text', text: /Waiting for you/ })).toBeTruthy()
+  await time.advance(30_000)
+  expect(await ui.find({ type: 'Text', text: /Demo · / })).toBeFalsy()
+  await ui.unmount()
+  const last = demoView(70_000, T0)
+  expect(last.plans[0]!.steps.every(s => s.status === 'completed')).toBe(true)
+})
+
+test('agents of this round stay in Agents; a new request moves them to Agent history, a notice does not', async ($, on) => {
+  let n = 0
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `ag${++n}` }))
+  const time = await begin($, on)
+  const spawn = async (title: string) => {
+    await $.agent.spawn({ tool_use_id: title, prompt: 'p', description: title, subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm' } as never)
+    await time.advance(2_000)
+  }
+  const end = (id: string) => $.turn.complete({ turnId: id, agentId: id, answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  for (let i = 1; i <= 7; i++) {
+    await spawn(`Job ${i}`)
+    await end(`ag${i}`)
+  }
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^7 done$/ })).toBeTruthy()
+  expect(await ui.find({ key: 'fold-agent-history' })).toBeFalsy()
+
+  await time.advance(1_000)
+  await $.prompt.submit({ text: 'notice', origin: { kind: 'task-notification' } } as never)
+  await $.turn.start({ text: 'notice', turnId: 't2' })
+  expect(await ui.find({ type: 'Text', text: /^7 done$/ })).toBeTruthy()
+
+  await $.prompt.submit({ text: 'next', origin: { kind: 'composer' } } as never)
+  expect(await ui.find({ key: 'fold-agents' })).toBeFalsy()
+  await ui.press({ key: 'fold-agent-history' })
+  expect(await ui.find({ type: 'Text', text: /Job 7/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Job 1/ })).toBeFalsy()
+  await ui.press({ key: 'agents-all' })
+  expect(await ui.find({ type: 'Text', text: /Job 1/ })).toBeTruthy()
+
+  await spawn('Job 8')
+  expect(await ui.find({ type: 'Text', text: /^1 working$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const kind of ['desktop', 'terminal', 'question'] as const) {
+  test(`the band shows who works now and the totals, not earlier rounds: ${kind}`, async ($, on) => {
+    let n = 0
+    on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `ag${++n}` }))
+    on('tool.call', () => ({ result: {} }) as never)
+    const time = await begin($, on)
+    const spawn = (title: string) => $.agent.spawn({ tool_use_id: title, prompt: 'p', description: title, subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm' } as never)
+    await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'One', status: 'completed' }, { content: 'Two', status: 'in_progress' }] } as never)
+    await spawn('Map hooks')
+    const ui = await $.ui.mount({
+      plugin: 'laterallus-progress',
+      component: 'AbovePrompt',
+      props: { hasSurvey: kind === 'question', isWorking: true, maxRows: 12, bodyColumns: 90, scroll: { offset: 0, bodyRows: 11 }, view: {} },
+      surface: kind === 'terminal' ? 'terminal' : 'desktop',
+    } as never)
+    expect(await ui.find({ type: 'Text', text: /· Two/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Map hooks/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /1 of 2/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Sonnet 5.6/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /1 \/ 0 \/ 1/ })).toBeTruthy()
+    // Done, it stays for the round, and leaves with your next request.
+    await $.turn.complete({ turnId: 'a', agentId: 'ag1', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+    expect(await ui.find({ type: 'Text', text: /✓ Done/ })).toBeTruthy()
+    await time.advance(1_000)
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' } } as never)
+    expect(await ui.find({ type: 'Text', text: /Map hooks/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /0 \/ 1 \/ 1/ })).toBeTruthy()
+    // Past three at work, the rest are a count.
+    for (let i = 1; i <= 5; i++) await spawn(`Job ${i}`)
+    expect(await ui.find({ type: 'Text', text: /Job 3/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Job 4/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /^\+2 working$/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}

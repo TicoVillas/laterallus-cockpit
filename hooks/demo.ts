@@ -1,0 +1,96 @@
+// A sample session that goes through every state. It never touches the real one.
+import type { Job, Outcome, Plan, Step, Wait, Worker } from '../types'
+import type { View } from './draw'
+
+export const DEMO_MS = 75_000
+const S = 1_000
+const MIN = 60_000
+
+// When each task starts and ends, in seconds of the demo.
+const STEPS: ReadonlyArray<readonly [string, number, number]> = [
+  ['Read the project context', 0, 8],
+  ['Design the change', 8, 16],
+  ['Split across agents', 16, 32],
+  ['Start the server and test', 32, 46],
+  ['Ask for your approval', 46, 56],
+  ['Review and deliver', 56, 64],
+]
+const ACTIONS: ReadonlyArray<readonly [number, string]> = [
+  [0, 'Reading README.md'],
+  [4, 'Searching the project'],
+  [8, 'Writing plan.md'],
+  [16, 'Waiting for the agents'],
+  [32, 'Running the tests'],
+  [46, 'Delete the old build folder'],
+  [56, 'Editing panel.tsx'],
+]
+
+// The demo `ms` after it began, with `now` on the real clock.
+export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost'> {
+  const from = now - ms
+  const at = (s: number) => from + s * S
+  const is = (s: number) => ms >= s * S
+  const isOver = is(64)
+
+  const steps = STEPS.map(([name, a, b], i): Step => ({
+    id: `d${i}`,
+    name,
+    status: is(b) ? 'completed' : is(a) ? 'in_progress' : 'pending',
+    startedAt: is(a) ? at(a) : null,
+    endedAt: is(b) ? at(b) : null,
+  }))
+  const plan: Plan = { title: 'Cockpit demo', steps, startedAt: from, endedAt: isOver ? at(64) : null, isCanceled: false }
+
+  const worker = (o: Partial<Worker> & { id: string; title: string; name: string }, a: number, b: number, end: Outcome): Worker[] =>
+    is(a)
+      ? [{ kind: 'agent', color: 0, model: 'claude-sonnet-5-6', tokens: Math.round((Math.min(ms, b * S) - a * S) * 2.4), action: null, seenAt: now, step: null, plan: null, jobId: null, taskId: null, ...o, startedAt: at(a), endedAt: is(b) ? at(b) : null, status: is(b) ? end : 'running' }]
+      : []
+  const nested = 'Split across agents'
+  // One from an earlier round, already in Agent history.
+  const past = is(0) ? worker({ id: 'dz', name: 'Tesla', color: 4, title: 'Earlier research' }, -300, -240, 'ok') : []
+  const workers = [
+    ...past.map(w => ({ ...w, tokens: 31_000 })),
+    ...worker({ id: 'da', name: 'Archimedes', title: 'Map the components', action: 'Reading draw.tsx', step: nested }, 17, 27, 'ok'),
+    // Quiet for over two minutes: the attention mark.
+    ...worker({ id: 'db', name: 'Ada Lovelace', color: 1, title: 'Compare the options', step: nested, seenAt: is(23) ? now - 2 * MIN - (ms - 23 * S) : now }, 18, 31, 'ok'),
+    ...worker({ id: 'dc', kind: 'codex', name: 'Gutenberg', title: 'Codex review', model: 'gpt-6.1-sol', action: is(34) ? 'Wrapping up' : 'Investigating' }, 22, 42, 'ok'),
+    ...worker({ id: 'dd', name: 'Galileo', color: 3, title: 'Run the old suite', action: 'Running the tests' }, 34, 44, 'fail'),
+  ]
+
+  const job = (id: string, title: string, kind: Job['kind'], a: number, b: number, status: Outcome, note: string | null): Job[] =>
+    is(a) ? [{ id, title, kind, startedAt: at(a), endedAt: is(b) ? at(b) : null, status: is(b) ? status : 'running', note: is(b) ? note : null, output: null, deadline: null }] : []
+  const jobs = [
+    ...job('ja', 'Local server', 'shell', 32, 9_999, 'ok', null),
+    ...job('jb', 'Integration tests', 'shell', 33, 40, 'unknown', 'ended, check the result'),
+    ...job('jc', 'Build', 'shell', 34, 43, 'fail', 'exit 1'),
+  ]
+
+  const waits: Wait[] = is(46) && !is(56) ? [{ id: 'dw', loop: null, text: 'Delete the old build folder', since: at(46) - 2 * S, isJudging: false }] : []
+  const action = isOver ? undefined : ACTIONS.filter(([a]) => is(a)).at(-1)
+  const beat = Math.min(ms, 64 * S) / S
+
+  return {
+    isDemo: true,
+    now,
+    mainTokens: Math.round(20_000 + beat * 4_000),
+    live: { model: 'claude-opus-5-6', effort: 'medium', action: action ? { id: 'd', text: action[1], at: at(action[0]) } : null },
+    turn: { startedAt: from, endedAt: isOver ? at(64) : null, isAborted: false, tools: Math.floor(beat / 2), edits: is(56) ? 3 : is(12) ? 1 : 0, errors: is(43) ? 1 : 0, agents: is(34) ? 3 : is(18) ? 2 : is(17) ? 1 : 0, costFrom: 0 },
+    usage: {
+      tokens: Math.round(300_000 + beat * 8_000),
+      window: 1_000_000,
+      percent: Math.round(30 + beat * 0.8),
+      limits: [
+        { kind: 'five_hour', percentUsed: Math.round(20 + beat / 4), resetsAt: new Date(now + 180 * MIN).toISOString() },
+        // Halfway through, it starts to run out before it resets.
+        { kind: 'seven_day', percentUsed: is(40) ? 88 : 60, resetsAt: new Date(now + 40 * 60 * MIN).toISOString() },
+      ],
+      cost: null,
+    },
+    plans: [{ ...plan, title: 'Earlier list', startedAt: at(-300), endedAt: at(-200), steps: steps.slice(0, 2).map(s => ({ ...s, status: 'completed' as const, startedAt: at(-300), endedAt: at(-200) })) }, plan],
+    workers,
+    jobs,
+    waits,
+    trail: [],
+    roundFrom: from,
+  }
+}

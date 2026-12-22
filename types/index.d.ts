@@ -1,74 +1,87 @@
 export type StepStatus = 'pending' | 'in_progress' | 'completed'
+export type Step = { id: string; name: string; status: StepStatus; startedAt: number | null; endedAt: number | null }
+export type Plan = { title: string | null; steps: Step[]; startedAt: number; endedAt: number | null; isCanceled: boolean }
 
-export type Step = {
+// `unknown`: it ended, but nobody said whether it worked.
+export type Outcome = 'running' | 'ok' | 'fail' | 'cancel' | 'unknown'
+
+// Who works for Claude: a native agent or a Codex run.
+export type Worker = {
   id: string
+  kind: 'agent' | 'codex'
   name: string
-  status: StepStatus
-  startedAt: number | null
-  endedAt: number | null
-}
-
-export type Activity = {
-  steps: Step[]
-  startedAt: number
-  endedAt: number | null
-  // Tokens (entrada + escrita em cache + saída) gastos enquanto o plano rodava, e o modelo.
-  tokens?: number
-  model?: string | null
-}
-
-// Um subagente nativo: o nome de filósofo e a cor ficam com ele até a barra sair.
-export type AgentBar = {
-  id: string
-  philosopher: string
+  // Its place in the agents' palette; Codex has a color of its own.
   color: number
-  description: string
+  title: string
+  model: string | null
+  tokens: number
+  action: string | null
+  // The last sign of life (a model step or a tool).
+  seenAt: number
   startedAt: number
   endedAt: number | null
-  failed: boolean
-  // Com failed: foi interrompido ou cancelado, não um erro.
-  canceled?: boolean
-  tools: number
-  // Tokens (entrada + escrita em cache + saída) do agente e o modelo que ele usou.
-  tokens?: number
-  model?: string | null
-  plan: Activity | null
-  // Só numa barra do Codex: o job que o plugin do Codex registrou para a review.
-  codex?: CodexJob
-}
-
-export type CodexJob = {
+  status: Outcome
+  // The task Claude was on when it started this one.
+  step: string | null
+  // The task list the agent keeps for itself, when it has one.
+  plan: Plan | null
   jobId: string | null
-  kindLabel: string
-  phase: string
-  actions: number
-  findings: string[] | null
+  // A Codex run in the background: the task that carries it.
+  taskId: string | null
 }
 
-// Uma linha da linha do tempo do painel: um plano do Claude, um subagente nativo ou um
-// agente externo (o Codex). Fica para sempre na sessão, na ordem em que começou.
-export type TimelineEntry = {
-  key: string
-  kind: 'task' | 'agent' | 'external'
+// Background work that is not an agent.
+export type Job = {
+  id: string
+  kind: 'shell' | 'monitor' | 'workflow'
+  title: string
   startedAt: number
-  activity: Activity | null
-  agent: AgentBar | null
-  // Um plano que ficou sem terminar quando outro começou: cancelado nesse instante.
-  cancelledAt?: number | null
+  endedAt: number | null
+  status: Outcome
+  note: string | null
+  // Only a shell's: while it runs, some process holds this file open.
+  output: string | null
+  deadline: number | null
 }
+
+export type Turn = {
+  startedAt: number
+  endedAt: number | null
+  isAborted: boolean
+  tools: number
+  edits: number
+  errors: number
+  agents: number
+  costFrom: number
+}
+
+export type Action = { id: string; text: string; at: number }
+// A finished action of the turn, for when there is no task list.
+export type Done = { id: string; text: string; isOk: boolean; ms: number }
+export type Live = { model: string | null; effort: string | null; action: Action | null }
+export type Wait = { id: string; loop: string | null; text: string; since: number; isJudging: boolean }
+export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+export type Usage = { tokens: number | null; window: number; percent: number | null; limits: Limit[]; cost: number | null }
 
 declare module 'claude-code' {
   interface PluginState {
     'laterallus-progress': {
-      activity: Activity | null
       now: number
-      waiting: boolean
-      agents: AgentBar[]
-      agentsStepKey: string | null
-      timeline: TimelineEntry[]
-      // Tokens da sessão (entrada + escrita em cache + saída): do Claude no loop principal e
-      // dos subagentes nativos, separados.
-      tokenTotals: { main: number; agents: number }
+      // Tokens Claude itself spent this session, its agents apart.
+      mainTokens: number
+      // When the person's last request came.
+      roundFrom: number
+      live: Shaped<Live>
+      turn: Shaped<Turn | null>
+      usage: Shaped<Usage | null>
+      plans: Shaped<Plan[]>
+      workers: Shaped<Worker[]>
+      jobs: Shaped<Job[]>
+      waits: Shaped<Wait[]>
+      trail: Shaped<Done[]>
+      // The cards the person folded or unfolded; the others follow the default.
+      folds: Record<string, boolean>
+      demoFrom: number | null
     }
   }
 }

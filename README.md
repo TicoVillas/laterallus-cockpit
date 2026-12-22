@@ -1,47 +1,56 @@
 # laterallus-progress
 
-Um mod para o Claude Code que mostra, logo acima da caixa de chat, barras de progresso para tudo o que está em andamento:
+A Claude Code mod that shows what your session is doing: a side panel next to the chat and a summary band above the prompt. `/cockpit` reopens the panel, `/cockpit demo` plays every state with sample data, and `/cockpit stop` ends the demo. [TESTING.md](TESTING.md) walks through a full check.
 
-- **Plano do Claude**: `Task Progress`, com a barra em gradiente laranja, o nome da etapa atual, `(x/y ~tempo restantes)` e o tempo da etapa / tempo total da atividade.
-- **Subagentes nativos**: uma barra por subagente, com um crab segurando um notebook, um nome de uma figura histórica e uma cor própria. Mostra a tarefa do subagente e o andamento dele.
-- **Reviews do Codex**: uma barra azul com o pet do Codex para cada `/codex:review`, `/codex:adversarial-review` ou rescue do plugin do Codex, com a fase, as ações do Codex e, no fim, os achados.
+## Install
 
-A band mostra tudo o que está rodando, sem limite. De cada tipo (task, subagente, agente externo) sem nada rodando, fica só o último que terminou ou foi cancelado; quando algo desse tipo começa, ele toma o lugar. O resto fica na Timeline. Embaixo das barras, uma linha de totais mostra, para tasks (o crab laranja com bloco de notas), subagentes e agentes externos, quantos estão `rodando / encerrados / total`; entre parênteses, os tokens da sessão, atualizados a cada resposta do modelo: ao lado das tasks, os do Claude no loop principal; ao lado dos subagentes, os deles. Enquanto há uma pergunta aberta acima do prompt, a band vira uma versão compacta em texto.
-
-## Timeline
-
-Uma aba lateral, **Timeline**, abre sozinha e guarda o histórico da sessão: cada plano (**Task**), subagente (**Sub-Agent**) e review do Codex (**External Agent**) ganha uma entrada própria e nada sai dela. As entradas ficam agrupadas em **Running**, **Completed** e **Canceled**, Running em ordem de início e os encerrados do fim mais recente para o mais antigo; um plano que fica pela metade quando outro começa vai para Canceled. Cada entrada mostra:
-
-- o tipo e, à direita, a contagem (etapas, ferramentas ou ações do Codex), os tempos e o horário de início / fim;
-- o ícone, o nome de quem roda na cor do tipo (**Claude** em laranja numa task, o nome do agente num agente), `-` e o nome da atividade em cinza negrito;
-- uma barra fina de progresso;
-- à direita, o modelo, os tokens e o estado, como `Opus 5.5 - 12.3k tokens - ✓ Success`: `Running` em amarelo enquanto roda, depois `✓ Success` em verde, `✗ Failed` ou `✗ Canceled` em vermelho.
-
-No app desktop, a Timeline abre minimizada: vira um widget dentro do session rail (o painel com Environment, Context e Connectors), para não tomar a coluna dele. O widget mostra quantas atividades estão rodando e encerradas, cada uma em andamento com sua barra e as 3 últimas encerradas, uma linha cada. Expandir o widget, ou rodar `/timeline`, abre a Timeline completa como aba; no terminal ela abre sempre completa.
-
-Se a aba for fechada, `/timeline` abre de novo.
-
-Funciona no app desktop (aba Code) e no terminal.
-
-## Instalação
-
-No prompt de uma sessão do Claude Code:
+In a Claude Code session:
 
 ```
 /plugin install laterallus-progress --marketplace TicoVillas/laterallus-progress
 ```
 
-Confirme com `y` para adicionar o marketplace e escolha o escopo.
-
-Pelo shell:
+Or from a shell:
 
 ```bash
 claude plugin install laterallus-progress --marketplace TicoVillas/laterallus-progress
 ```
 
-## De onde vêm as informações
+It works in the desktop app (Code tab) and in the terminal.
 
-- **Plano**: as ferramentas de lista de tarefas do Claude (`TodoWrite`, `TaskCreate`/`TaskUpdate` e a lista de tarefas do app desktop).
-- **Subagentes**: o início de cada subagente, as ferramentas que ele usa e o fim dele. Sem um plano próprio do subagente, a barra avança com as ferramentas usadas, sem passar de 90%, e só enche quando ele termina.
-- **Codex**: os registros que o plugin do Codex grava para cada job (fase, log de ações e resultado), lidos a cada 2 segundos; o modelo e os tokens vêm do log da sessão do Codex.
-- **Tokens**: a cada resposta do modelo, o motor informa o que ela custou. Conta a entrada nova, a escrita em cache e a saída; as releituras do cache ficam de fora, porque repetem o contexto a cada passo. Um plano soma as respostas do loop principal enquanto roda, e cada subagente soma as suas.
+## Upgrading from 0.5
+
+The Timeline pane and `/timeline` are gone. The cockpit panel (`/cockpit`) replaces them: this round's agents are in Agents, and earlier work is in Task history and Agent history.
+
+## The panel
+
+- **Header:** working, waiting for you or idle, with the model, its effort and the current action.
+- **Usage:** context and the 5-hour and 7-day limits. The mark on a ring is where even use would be by now; ⚠ means the limit runs out before it resets, at the window's average rate.
+- **Tasks:** always in sight. The last list stays until another replaces it, with the time each task took and the agents working under it. With no list, it shows the latest actions.
+- **Agents:** this round's agents and Codex runs, working or done. A round starts with each request of yours.
+- **Background:** commands, monitors and workflows.
+- **Task history:** past lists and finished background commands.
+- **Agent history:** agents and Codex runs from earlier rounds.
+
+**Marks:** `●` running, `✓` worked, `✗` failed, `–` stopped, `?` ended without reporting a result.
+
+**Agent bars** fill from left to right. An agent that keeps its own task list shows its exact progress. For the others it is an estimate, based on how long earlier agents of that kind took in this session; only a finished agent fills the bar.
+
+## The band
+
+A row for the task list and one for each agent or Codex run at work, laid out as in the panel: name and task, time, a thin progress bar, state, model and tokens. When none of a kind is working, the last one of this round stays. It gives rows to three at most; the others show as `+2 working`, and the panel lists them all. Below, the session's totals, as running / ended / total, with their tokens: new input, cache writes and output, not cache reads. Next to the tasks are the tokens Claude itself spent.
+
+## Options
+
+`showCost` (off): shows Claude Code's dollar estimate.
+
+## What it accesses
+
+It only watches: it changes and blocks no tool, uses no network and calls no model. It runs `ls` and `grep` to read the Codex plugin's records and, on Linux, `/proc` to learn whether a background command ended. Of a command it shows the description or the program's name, never the arguments.
+
+## Known limits
+
+- On a Team or Enterprise account, notices that land mid-turn do not reach mods you installed. A command that ends that way shows `?` until its result arrives; a workflow may look active until it is stopped or the conversation is cleared.
+- The `/proc` check works on Linux only.
+- What ran before the mod loaded is not counted.
+- Like any mod that watches tools, it keeps web searches from moving to the background.
