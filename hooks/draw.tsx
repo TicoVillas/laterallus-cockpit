@@ -2,7 +2,7 @@
 // the others the same lines in text.
 import type { Elements } from 'claude-code'
 import type { Done, Job, Live, Outcome, Plan, Step, Turn, Usage, Wait, Worker } from '../types'
-import { CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
+import { CALENDAR_COLOR, CLOCK_COLOR, CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
 import { clock, isSilent, levelOf, modelText, pace, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
 import type { Level, Pace } from './core'
 import { filesBody, filesHeader } from './files-view'
@@ -64,12 +64,10 @@ function barSvg(ratio: number, color: string): string {
 const workerColor = (w: Worker) => (w.kind === 'codex' ? CODEX_COLOR : COLORS[w.color % COLORS.length]!)
 // Past agents in sight before "Show all".
 const PAST_SHOWN = 5
-// Agents with a row of their own in the band.
-const BAND_SHOWN = 3
 
 const STATE: Record<Outcome, string> = { running: 'Thinking', ok: '✓ Done', fail: '✗ Failed', cancel: '– Stopped', unknown: '? Check the result' }
 
-// What an agent's row says under its bar, in the pane and in the band.
+// What an agent's row says under its bar.
 function describe(w: Worker, now: number): { state: string; stateColor: string | undefined; when: string | null; facts: string | null } {
   const silent = isSilent(w, now)
   const isActive = w.endedAt === null
@@ -418,10 +416,6 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
 }
 
 type Row = {
-  key: string
-  icon: 'agent' | 'codex' | 'task'
-  name: string
-  color: string
   title: string
   isActive: boolean
   time: string
@@ -449,10 +443,6 @@ function planRow(p: Plan, v: View): Row {
   }
   const isActive = p.endedAt === null
   return {
-    key: 'tasks',
-    icon: 'task',
-    name: 'Tasks',
-    color: CLAUDE,
     title: step?.name ?? '',
     isActive,
     time: `${clock(ms)} / ${clock(t - p.startedAt)}`,
@@ -465,76 +455,56 @@ function planRow(p: Plan, v: View): Row {
   }
 }
 
-function workerRow(w: Worker, v: View): Row {
-  const color = workerColor(w)
-  return {
-    key: w.id,
-    icon: w.kind,
-    name: w.name,
-    color,
-    title: w.title,
-    isActive: w.endedAt === null,
-    time: clock((w.endedAt ?? v.now) - w.startedAt),
-    ratio: progressOf(w, v.workers, v.now),
-    barColor: w.status === 'fail' ? RED : color,
-    ...describe(w, v.now),
+type Total = { kind: 'task' | 'agent' | 'codex' | 'clock' | 'calendar'; name: string; color: string; text: string; level: Level }
+
+// What the session has spent, by who spent it, and the account's limits.
+function totalsOf(v: View): Total[] {
+  const spent = (kind: Worker['kind']) => v.workers.filter(w => w.kind === kind).reduce((n, w) => n + w.tokens, 0)
+  const tokens = (n: number) => `${short(n)} tokens`
+  const limit = (key: string, label: string, kind: 'clock' | 'calendar', color: string): Total[] => {
+    const g = gauges(v).find(x => x.key === key)
+    return g ? [{ kind, name: label, color, text: `${g.isShort ? '⚠ ' : ''}${label} ${g.percent}%`, level: g.level }] : []
   }
+  return [
+    { kind: 'task', name: 'Claude', color: CLAUDE, text: tokens(v.mainTokens), level: 'ok' },
+    { kind: 'agent', name: 'Agents', color: COLORS[0], text: tokens(spent('agent')), level: 'ok' },
+    { kind: 'codex', name: 'Codex', color: CODEX_COLOR, text: tokens(spent('codex')), level: 'ok' },
+    ...limit('five_hour', '5h', 'clock', CLOCK_COLOR),
+    ...limit('seven_day', '7d', 'calendar', CALENDAR_COLOR),
+  ]
 }
 
-// The band above the prompt: a row for the task list and for each agent at work, and the
-// session's totals. A kind with nobody at work keeps the last one of this round; earlier
-// rounds are History's.
+// The band above the prompt: the current task, and one line with the session's tokens and
+// the limits. Agents have their card in the pane.
 export function band(ui: Ui, isRich: boolean, v: View, below: unknown) {
   const { Box, Text, Svg } = ui
   const plan = v.plans.at(-1)
-  const crew = (kind: Worker['kind']) => {
-    const mine = v.workers.filter(w => w.kind === kind)
-    const busy = mine.filter(w => w.endedAt === null)
-    const last = mine.filter(w => w.endedAt !== null && w.endedAt >= v.roundFrom).sort(byEnd).slice(0, 1)
-    return { mine, busy, shown: busy.length > 0 ? busy : last }
-  }
-  const agents = crew('agent')
-  const codex = crew('codex')
-  // Those at work come first; past three, the rest are a count and the pane lists them all.
-  const crewed = [...agents.shown, ...codex.shown].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null))
-  const more = crewed.slice(BAND_SHOWN).filter(w => w.endedAt === null).length
-  const rows = [
-    ...(plan && plan.steps.length > 0 && (plan.endedAt === null || plan.endedAt >= v.roundFrom) ? [planRow(plan, v)] : []),
-    ...crewed.slice(0, BAND_SHOWN).map(w => workerRow(w, v)),
-  ]
-  // Running / ended / total, and the tokens spent.
-  const total = (running: number, all: number, tokens: number) => `${running} / ${all - running} / ${all}${tokens > 0 ? ` (${short(tokens)} tokens)` : ''}`
-  const sum = (list: Worker[]) => list.reduce((n, w) => n + w.tokens, 0)
-  const totals = [
-    { kind: 'task', name: 'Tasks', color: CLAUDE, text: total(v.plans.filter(p => p.endedAt === null).length, v.plans.length, v.mainTokens) },
-    { kind: 'agent', name: 'Agents', color: COLORS[0], text: total(agents.busy.length, agents.mine.length, sum(agents.mine)) },
-    { kind: 'codex', name: 'Codex', color: CODEX_COLOR, text: total(codex.busy.length, codex.mine.length, sum(codex.mine)) },
-  ] as const
+  const r = plan && plan.steps.length > 0 && (plan.endedAt === null || plan.endedAt >= v.roundFrom) ? planRow(plan, v) : null
+  const totals = totalsOf(v)
+  const levelColor = (x: Total) => (x.level === 'ok' ? undefined : LEVEL[x.level])
 
   if (!isRich) {
     const CELLS = 16
+    const n = r ? Math.round(r.ratio * CELLS) : 0
     return (
       <Box flexDirection="column">
-        {rows.map(r => {
-          const n = Math.round(r.ratio * CELLS)
-          return (
-            <Text key={r.key} wrap="truncate">
-              <Text color={r.color} bold>{r.name}</Text>
-              {` · ${r.title} `}
-              <Text color={r.barColor}>{'━'.repeat(n)}</Text>
-              <Text dimColor>{'─'.repeat(CELLS - n)}</Text>
-              <Text color={r.stateColor} dimColor={!r.stateColor}>{` ${r.state}`}</Text>
-              <Text dimColor>{` · ${[r.facts, r.time].filter(Boolean).join(' · ')}`}</Text>
-            </Text>
-          )
-        })}
-        {more > 0 ? <Text key="more" dimColor>{`+${more} working`}</Text> : null}
-        <Text key="totals" wrap="truncate" dimColor>{totals.map(x => `${x.name} ${x.text}`).join('   ')}</Text>
+        {r ? (
+          <Text key="tasks" wrap="truncate">
+            <Text color={CLAUDE} bold>Tasks</Text>
+            {` · ${r.title} `}
+            <Text color={r.barColor}>{'━'.repeat(n)}</Text>
+            <Text dimColor>{'─'.repeat(CELLS - n)}</Text>
+            <Text color={r.stateColor} dimColor={!r.stateColor}>{` ${r.state}`}</Text>
+            <Text dimColor>{` · ${[r.when, r.facts, r.time].filter(Boolean).join(' · ')}`}</Text>
+          </Text>
+        ) : null}
+        <Text key="totals" wrap="truncate">
+          {totals.map((x, i) => <Text key={x.kind} color={levelColor(x)} dimColor={!levelColor(x)}>{`${i > 0 ? '   ' : ''}${x.kind === 'clock' || x.kind === 'calendar' ? '' : `${x.name} `}${x.text}`}</Text>)}
+        </Text>
         {below as JSX.Element}
       </Box>
     )
   }
-  const align = ['flex-start', 'center', 'flex-end'] as const
   const line = (left: JSX.Element, right: string | null) => (
     <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
       <Box flexGrow={1} flexShrink={1} minWidth={0}>{left}</Box>
@@ -543,20 +513,20 @@ export function band(ui: Ui, isRich: boolean, v: View, below: unknown) {
   )
   return (
     <Box flexDirection="column" gap="sm" paddingX={1} paddingY="sm">
-      {rows.map(r => (
-        <Box key={r.key} flexDirection="row" alignItems="center" gap={2}>
+      {r ? (
+        <Box key="tasks" flexDirection="row" alignItems="center" gap={2}>
           <Box flexShrink={0}>
-            <Svg source={iconSvg(r.icon, r.color)} alt={r.icon === 'codex' ? 'Codex' : r.icon === 'task' ? 'Tasks' : 'Agent'} width={ICON_W} height={ICON_H} />
+            <Svg source={iconSvg('task', CLAUDE)} alt="Tasks" width={ICON_W} height={ICON_H} />
           </Box>
           <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap="xs">
             {line(
               <Text size="footnote" wrap="truncate">
-                <Text color={r.color} bold>{r.name}</Text>
+                <Text color={CLAUDE} bold>Tasks</Text>
                 <Text dimColor={!r.isActive}>{` · ${r.title}`}</Text>
               </Text>,
               r.time,
             )}
-            <Svg source={barSvg(r.ratio, r.barColor)} alt={`${r.name}: ${r.state}`} height={4} />
+            <Svg source={barSvg(r.ratio, r.barColor)} alt={`Tasks: ${r.state}`} height={4} />
             {line(
               <Text size="footnote" wrap="truncate">
                 <Text color={r.stateColor} dimColor={!r.stateColor}>{r.state}</Text>
@@ -566,13 +536,12 @@ export function band(ui: Ui, isRich: boolean, v: View, below: unknown) {
             )}
           </Box>
         </Box>
-      ))}
-      {more > 0 ? <Text key="more" size="footnote" dimColor>{`+${more} working`}</Text> : null}
-      <Box key="totals" flexDirection="row" alignItems="center">
-        {totals.map((x, i) => (
-          <Box key={x.kind} width="33%" flexDirection="row" alignItems="center" justifyContent={align[i]} gap={1}>
+      ) : null}
+      <Box key="totals" flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap={2} rowGap="xs">
+        {totals.map(x => (
+          <Box key={x.kind} flexDirection="row" alignItems="center" flexShrink={0} gap={1}>
             <Svg source={iconSvg(x.kind, x.color)} alt={x.name} width={ICON_W} height={ICON_H} />
-            <Text size="footnote" dimColor tabular>{x.text}</Text>
+            <Text size="footnote" color={levelColor(x)} dimColor={!levelColor(x)} tabular>{x.text}</Text>
           </Box>
         ))}
       </Box>

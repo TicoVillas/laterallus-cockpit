@@ -13,7 +13,7 @@ const pane = (placement: 'dock' | 'widget') =>
     plugin: 'laterallus-progress',
     component: 'Pane',
     requestId: 'laterallus-progress',
-    props: { title: 'Cockpit', isFocused: false, bodyColumns: 48, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} },
+    props: { title: 'Laterallus Cockpit', isFocused: false, bodyColumns: 48, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} },
   }) as const
 
 describe('rules', () => {
@@ -356,37 +356,33 @@ test('agents of this round stay in Agents; a new request moves them to Agent his
 })
 
 for (const kind of ['desktop', 'terminal', 'question'] as const) {
-  test(`the band shows who works now and the totals, not earlier rounds: ${kind}`, async ($, on) => {
-    let n = 0
-    on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `ag${++n}` }))
+  test(`the band shows the current task, the tokens of each kind and the limits: ${kind}`, async ($, on) => {
+    on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: 'ag1' }))
     on('tool.call', () => ({ result: {} }) as never)
     const time = await begin($, on)
-    const spawn = (title: string) => $.agent.spawn({ tool_use_id: title, prompt: 'p', description: title, subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm' } as never)
     await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'One', status: 'completed' }, { content: 'Two', status: 'in_progress' }] } as never)
-    await spawn('Map hooks')
+    await $.agent.spawn({ tool_use_id: 'x', prompt: 'p', description: 'Map hooks', subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm' } as never)
     const ui = await $.ui.mount({
       plugin: 'laterallus-progress',
       component: 'AbovePrompt',
       props: { hasSurvey: kind === 'question', isWorking: true, maxRows: 12, bodyColumns: 90, scroll: { offset: 0, bodyRows: 11 }, view: {} },
       surface: kind === 'terminal' ? 'terminal' : 'desktop',
     } as never)
-    expect(await ui.find({ type: 'Text', text: /· Two/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /Map hooks/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /1 of 2/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /Sonnet 5.6/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /1 \/ 0 \/ 1/ })).toBeTruthy()
-    // Done, it stays for the round, and leaves with your next request.
-    await $.turn.complete({ turnId: 'a', agentId: 'ag1', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
-    expect(await ui.find({ type: 'Text', text: /✓ Done/ })).toBeTruthy()
+    const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+    expect(await has(/· Two/)).toBe(true)
+    expect(await has(/1 of 2/)).toBe(true)
+    // Nothing spent reads as zero, and the agents' own rows are the pane's.
+    expect(await has(/0 tokens$/)).toBe(true)
+    expect(await has(/80%$/)).toBe(true)
+    expect(await has(/Map hooks/)).toBe(false)
+    expect(await has(/\d \/ \d \/ \d/)).toBe(false)
+    // A finished list leaves the band with the next request.
+    await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'One', status: 'completed' }, { content: 'Two', status: 'completed' }] } as never)
+    expect(await has(/✓ Done/)).toBe(true)
     await time.advance(1_000)
     await $.prompt.submit({ text: 'next', origin: { kind: 'composer' } } as never)
-    expect(await ui.find({ type: 'Text', text: /Map hooks/ })).toBeFalsy()
-    expect(await ui.find({ type: 'Text', text: /0 \/ 1 \/ 1/ })).toBeTruthy()
-    // Past three at work, the rest are a count.
-    for (let i = 1; i <= 5; i++) await spawn(`Job ${i}`)
-    expect(await ui.find({ type: 'Text', text: /Job 3/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /Job 4/ })).toBeFalsy()
-    expect(await ui.find({ type: 'Text', text: /^\+2 working$/ })).toBeTruthy()
+    expect(await has(/· Two/)).toBe(false)
+    expect(await has(/80%$/)).toBe(true)
     await ui.unmount()
   })
 }

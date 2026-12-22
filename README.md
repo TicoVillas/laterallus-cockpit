@@ -1,6 +1,6 @@
 # laterallus-progress
 
-A Claude Code mod that shows what your session is doing: a side panel next to the chat and a summary band above the prompt. `/cockpit` reopens the panel, `/cockpit demo` plays every state with sample data, and `/cockpit stop` ends the demo. [TESTING.md](TESTING.md) walks through a full check.
+A Claude Code mod that shows what your session is doing: a side panel next to the chat, **Laterallus Cockpit**, and a summary band above the prompt. `/cockpit` reopens the panel, `/cockpit demo` plays every state with sample data, and `/cockpit stop` ends the demo. [TESTING.md](TESTING.md) walks through a full check.
 
 ## Install
 
@@ -40,7 +40,7 @@ The Timeline pane and `/timeline` are gone. The cockpit panel (`/cockpit`) repla
 
 ## The band
 
-A row for the task list and one for each agent or Codex run at work, laid out as in the panel: name and task, time, a thin progress bar, state, model and tokens. When none of a kind is working, the last one of this round stays. It gives rows to three at most; the others show as `+2 working`, and the panel lists them all. Below, the session's totals, as running / ended / total, with their tokens: new input, cache writes and output, not cache reads. Next to the tasks are the tokens Claude itself spent.
+The current task, with its progress bar, and one line with what the session has used: the tokens spent by Claude, by its agents and by Codex, then how much of the 5-hour and 7-day limits is gone. Tokens are new input, cache writes and output, not cache reads. A limit changes color as it fills, and ⚠ means it runs out before it resets. Agents have their rows in the panel.
 
 ## Options
 

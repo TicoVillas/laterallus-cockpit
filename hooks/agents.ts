@@ -52,13 +52,39 @@ const TASK_PIXELS = [
   'NNNNN...........',
   'NnnnN...........',
 ]
-const PIXELS = { agent: CRAB_PIXELS, codex: CODEX_PIXELS, task: TASK_PIXELS }
+// The limits' crabs: one holds a clock, for the 5 hours, and one a calendar, for the 7 days.
+// F their paper, H the clock's hands and the days, R the calendar's rings, T its top.
+const CLOCK_PIXELS = [
+  '......CCCCCCCC..',
+  '......CECCCCEC..',
+  '.....CCCCCCCCCCC',
+  '.FFF..CCCCCCCC..',
+  'FFHFF.CCCCCCCC..',
+  'FFHHF.C.C..C.C..',
+  'FFFFF...........',
+  '.FFF............',
+]
+
+const CALENDAR_PIXELS = [
+  '......CCCCCCCC..',
+  '......CECCCCEC..',
+  '.....CCCCCCCCCCC',
+  '.R.R..CCCCCCCC..',
+  'TTTTT.CCCCCCCC..',
+  'FHFHF.C.C..C.C..',
+  'FFFFF...........',
+  'FHFHF...........',
+]
+const PIXELS = { agent: CRAB_PIXELS, codex: CODEX_PIXELS, task: TASK_PIXELS, clock: CLOCK_PIXELS, calendar: CALENDAR_PIXELS }
+// The limits' crabs, apart from the tasks' orange, the agents' purple and Codex's blue.
+export const CLOCK_COLOR = '#2F9C92'
+export const CALENDAR_COLOR = '#C3952B'
 
 export const ICON_W = 32
 export const ICON_H = 16
 
 export function iconSvg(kind: keyof typeof PIXELS, color: string): string {
-  const fills: Record<string, string> = { C: color, B: color, E: '#262624', V: '#1E2340', c: '#7FE3F0', P: '#D8E0FF', L: '#9C9A92', S: '#5A5955', N: '#F2EEE6', n: '#9C9A92', R: '#B8B6AE' }
+  const fills: Record<string, string> = { C: color, B: color, E: '#262624', V: '#1E2340', c: '#7FE3F0', P: '#D8E0FF', L: '#9C9A92', S: '#5A5955', N: '#F2EEE6', n: '#9C9A92', R: '#B8B6AE', F: '#F2EEE6', H: '#4A4945', T: '#D2544E' }
   const rects = PIXELS[kind]
     .flatMap((row, y) => [...row].flatMap((ch, x) => (fills[ch] ? [`<rect x="${x}" y="${y}" width="1" height="1" fill="${fills[ch]}"/>`] : [])))
     .join('')

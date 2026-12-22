@@ -1,4 +1,4 @@
-# Testing the cockpit
+# Testing Laterallus Cockpit
 
 ## 1. Demo (75 seconds, no tokens)
 
@@ -26,7 +26,7 @@ Paste into a session with the mod loaded:
 - [ ] Both agent bars fill from the left and are full only when the agent ends
 - [ ] "Planned failure" ends in `?` or `✗ exit 3`, never `✓`
 - [ ] The question turns the header to "Waiting for you"
-- [ ] The band shows the current task, a row for each agent at work, and the totals
+- [ ] The band shows the current task, the tokens of Claude, agents and Codex, and the two limits
 - [ ] The Files card shows this project; opening a folder, `Show more` and the buttons at the top work
 - [ ] After your next request, the two agents are in Agent history, and the commands in Task history
 
