@@ -1,6 +1,7 @@
 // The Files card's icons and rows.
 // Adapted from filetree (MIT, Kurt Buhler); see THIRD_PARTY_NOTICES.md.
 import type { FileNode } from '../types'
+import { MATERIAL_EXTS, MATERIAL_ICONS, MATERIAL_NAMES } from './material-icons'
 
 const FILE = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'
 const FOLDER = 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'
@@ -38,6 +39,7 @@ const ICONS = {
   columns: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M15 3v18',
   'git-branch': 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6M18 9a9 9 0 0 1-9 9',
   'git-commit': 'M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6M3 12h6M15 12h6',
+  funnel: 'M22 3H2l8 9.46V19l4 2v-8.54L22 3',
   clawd: 'M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z',
 } as const
 
@@ -103,6 +105,23 @@ export function nodeIcon(n: FileNode): IconName {
   return NAMES[lower] ?? (dot >= 0 ? EXTS[lower.slice(dot + 1)] : undefined) ?? 'file'
 }
 
+// The colored icon of a common file type.
+export function materialOf(name: string): string | undefined {
+  const lower = name.toLowerCase()
+  if (Object.hasOwn(MATERIAL_NAMES, lower)) return MATERIAL_NAMES[lower]
+  for (let i = lower.indexOf('.'); i >= 0; i = lower.indexOf('.', i + 1)) {
+    const end = lower.slice(i + 1)
+    if (Object.hasOwn(MATERIAL_EXTS, end)) return MATERIAL_EXTS[end]
+  }
+  return undefined
+}
+
+function material(id: string, x: number, y: number, size: number, isDim: boolean): string {
+  const [svg, , light] = MATERIAL_ICONS[id]!
+  const colors = light.split(' ').map((c, i) => `--c${i}:${c}`).join(';')
+  return `<style>@media (prefers-color-scheme:light){.m{${colors}}}</style>${svg.replace('<svg', `<svg class="m" x="${x}" y="${y}" width="${size}" height="${size}"${isDim ? ' opacity="0.55"' : ''}`)}`
+}
+
 function glyph(name: IconName, color: string, x: number, y: number, size: number, stroke = 1.75): string {
   const paint = name === 'clawd' ? `fill="${color}" fill-rule="evenodd"` : `fill="${name === 'folder' ? color : 'none'}" stroke="${color}" stroke-width="${stroke}"`
   return `<path transform="translate(${x} ${y}) scale(${+(size / 24).toFixed(4)})" ${paint} d="${ICONS[name]}"/>`
@@ -118,9 +137,10 @@ const STEP = 16
 export const rowWidth = (depth: number) => depth * STEP + STEP * 2
 
 // A row's guides, chevron and icon, in one drawing.
-export function rowSvg(depth: number, chevron: 'open' | 'closed' | null, icon: IconName, color: string): string {
+export function rowSvg(n: FileNode, depth: number, isOpen: boolean, color: string): string {
   const guides = Array.from({ length: depth }, (_, i) => `<rect x="${i * STEP + 7.5}" width="1" height="${ROW_H}" fill="#808080" fill-opacity="0.35"/>`).join('')
   const x = depth * STEP
-  const chev = chevron ? glyph(chevron === 'open' ? 'chevron-down' : 'chevron-right', '#85858C', x + 3.5, 7.5, 9, 3.2) : ''
-  return frame(rowWidth(depth), ROW_H, guides + chev + glyph(icon, color, x + STEP, 4, 16))
+  const chev = n.kind === 'dir' ? glyph(isOpen ? 'chevron-down' : 'chevron-right', '#85858C', x + 3.5, 7.5, 9, 3.2) : ''
+  const id = n.kind === 'file' ? materialOf(n.name) : undefined
+  return frame(rowWidth(depth), ROW_H, guides + chev + (id ? material(id, x + STEP, 4, 16, n.isIgnored) : glyph(nodeIcon(n), color, x + STEP, 4, 16)))
 }

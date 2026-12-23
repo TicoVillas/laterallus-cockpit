@@ -27,7 +27,7 @@ export type View = {
   isDemo: boolean
   hasCost: boolean
 }
-type Ui = Pick<Elements['desktop'], 'Box' | 'Text' | 'Button' | 'Svg'>
+type Ui = Pick<Elements['desktop'], 'Box' | 'Text' | 'Button' | 'Svg' | 'Client'>
 
 // Mid tones, readable on light and dark themes.
 const CLAUDE = '#D77757'

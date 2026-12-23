@@ -28,6 +28,10 @@ Paste into a session with the mod loaded:
 - [ ] The question turns the header to "Waiting for you"
 - [ ] The band shows the current task, the tokens of Claude, agents and Codex, and the two limits
 - [ ] The Files card shows this project; opening a folder, `Show more` and the buttons at the top work
+- [ ] A file Claude reads or edits: its folders open, its name gleams, and they close about 10 seconds later
+- [ ] A folder you opened yourself stays open
+- [ ] A file changed by a command lights orange; a commit lights its files green
+- [ ] The funnel button leaves only the files touched this session
 - [ ] After your next request, the two agents are in Agent history, and the commands in Task history
 
 ## 3. Automated tests
