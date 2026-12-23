@@ -216,7 +216,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
   }
 
   const ring = (g: Gauge) => (
-    <Box key={g.key} flexDirection="row" alignItems="center" gap={1} flexGrow={1}>
+    <Box key={g.key} flexDirection="row" alignItems="center" gap={1}>
       <Svg source={ringSvg(g.percent ?? 0, LEVEL[g.level], g.even)} alt={`${g.name}: ${g.percent ?? 0}%`} width={34} height={34} />
       <Box flexDirection="column">
         <Text size="footnote" dimColor>{g.name}</Text>
@@ -365,7 +365,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
         </Box>
       ) : null}
       {levels.length === 0 ? null : card('levels', 'Usage', null, isDesktop ? (
-        <Box flexDirection="row" flexWrap="wrap" gap="sm">{levels.map(ring)}</Box>
+        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" gap="sm">{levels.map(ring)}</Box>
       ) : levels.map(levelLine))}
       {card('tasks', 'Tasks', progress, tasks, false)}
       {files ? card('files', 'Files', files.count, files.body) : null}
