@@ -28,6 +28,7 @@ const jobs = atom({ plugin: 'laterallus-progress', key: 'jobs' } as const, [], {
 const waits = atom({ plugin: 'laterallus-progress', key: 'waits' } as const, [], { shape: 'waits-1' })
 const trail = atom({ plugin: 'laterallus-progress', key: 'trail' } as const, [], { shape: 'trail-1' })
 const folds = atom({ plugin: 'laterallus-progress', key: 'folds' } as const, {})
+const doneView = atom({ plugin: 'laterallus-progress', key: 'doneView' } as const, { round: 0, from: null, isOpen: false }, { shape: 'done-view-1' })
 const demoFrom = atom({ plugin: 'laterallus-progress', key: 'demoFrom' } as const, null)
 const files = atom({ plugin: 'laterallus-progress', key: 'files' } as const, null, { shape: 'files-1' })
 const filesView = atom({ plugin: 'laterallus-progress', key: 'filesView' } as const, FIRST_VIEW, { shape: 'files-view-2' })
@@ -308,7 +309,7 @@ async function actOnFiles($: EngineInterface, a: FilesAct): Promise<void> {
 async function viewOf($: EngineInterface, hasCost: boolean): Promise<View> {
   const at = await read($, now)
   const demo = await read($, demoFrom)
-  const shared = { folds: await read($, folds), hasCost }
+  const shared = { folds: await read($, folds), doneView: await read($, doneView), hasCost }
   if (demo !== null) return { ...demoView(Math.max(0, at - demo), at), ...shared }
   const f = await read($, files)
   return {
@@ -656,7 +657,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const toggle = (key: string, isFolded: boolean) => update($, folds, f => ({ ...f, [key]: isFolded }))
-    return draw($.ui.resolve(e) as never, e.surface, e.props.placement === 'widget', await viewOf($, hasCost), toggle, a => actOnFiles($, a).catch(() => {}))
+    return draw($.ui.resolve(e) as never, e.surface, e.props.placement === 'widget', await viewOf($, hasCost), toggle, a => actOnFiles($, a).catch(() => {}), d => update($, doneView, () => d))
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

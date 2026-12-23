@@ -1,9 +1,9 @@
 // The drawing: one tree for every surface. The desktop gets rings and bars in SVG,
 // the others the same lines in text.
 import type { Elements } from 'claude-code'
-import type { Done, Job, Live, Outcome, Plan, Step, Turn, Usage, Wait, Worker } from '../types'
+import type { Done, DoneView, Job, Live, Outcome, Plan, Step, Turn, Usage, Wait, Worker } from '../types'
 import { CALENDAR_COLOR, CLOCK_COLOR, CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
-import { clock, isSilent, levelOf, modelText, pace, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
+import { clock, CROWD, DONE_MAX, doneSlots, isSilent, levelOf, modelText, pace, pageOf, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
 import type { Level, Pace } from './core'
 import { filesBody, filesHeader } from './files-view'
 import type { FilesAct, FilesState } from './files-view'
@@ -24,6 +24,7 @@ export type View = {
   // null until the first read, or where the folder cannot be read.
   files: FilesState | null
   folds: Record<string, boolean>
+  doneView: DoneView
   isDemo: boolean
   hasCost: boolean
 }
@@ -60,6 +61,9 @@ function barSvg(ratio: number, color: string): string {
   const w = Math.max(0, Math.min(1, ratio)) * 400
   return svg(400, 4, `<rect width="400" height="4" rx="2" fill="${RAIL}"/><rect width="${w.toFixed(0)}" height="4" rx="2" fill="${color}"/>`, ' preserveAspectRatio="none"')
 }
+
+// A thin line across, between two parts.
+const RULE = svg(400, 1, `<rect width="400" height="1" fill="${RAIL}"/>`, ' preserveAspectRatio="none"')
 
 const workerColor = (w: Worker) => (w.kind === 'codex' ? CODEX_COLOR : COLORS[w.color % COLORS.length]!)
 // Past agents in sight before "Show all".
@@ -116,7 +120,7 @@ const byEnd = (a: { endedAt: number | null }, b: { endedAt: number | null }) => 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const doneCount = (p: Plan) => p.steps.filter(s => s.status === 'completed').length
 
-export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown, act: (a: FilesAct) => unknown) {
+export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown, act: (a: FilesAct) => unknown, setDone: (d: DoneView) => unknown) {
   const { Box, Text, Button, Svg } = ui
   const isDesktop = surface === 'desktop'
   const tight = isDesktop ? 'xs' : 0
@@ -264,10 +268,10 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
 
   // Agents: this round's, working or done, and the earlier ones, which move to Agent history.
   const isRound = (w: Worker) => w.endedAt === null || w.endedAt >= since
-  const round = [...active, ...v.workers.filter(w => w.endedAt !== null && isRound(w)).sort(byEnd)]
+  const done = v.workers.filter(w => w.endedAt !== null && isRound(w)).sort(byEnd)
   const earlier = v.workers.filter(w => !isRound(w)).sort(byEnd)
   const BAR_CELLS = 24
-  const agentEntry = (w: Worker, i: number, hasBar: boolean) => {
+  const agentEntry = (w: Worker, i: number, hasBar: boolean, isCompact = false) => {
     const isActive = w.endedAt === null
     const color = workerColor(w)
     const { state, stateColor, when, facts } = describe(w, v.now)
@@ -294,7 +298,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
             <Text dimColor>{'─'.repeat(BAR_CELLS - cells)}</Text>
           </Text>
         )}
-        {pair(
+        {isCompact && !isSilent(w, v.now) ? null : pair(
           'state',
           <Text size="footnote" wrap="truncate">
             <Text color={stateColor} dimColor={!stateColor}>{state}</Text>
@@ -305,7 +309,46 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
       </Box>
     )
   }
-  const agentsCard = round.length === 0 ? null : card('agents', 'Agents', active.length > 0 ? `${active.length} working` : `${round.length} done`, round.map((w, i) => agentEntry(w, i, true)))
+  // The finished ones: a count, always; rows where there is room or the person opened
+  // them; and arrows when there are more than fit.
+  const doneView: DoneView = v.doneView.round === since ? v.doneView : { round: since, from: null, isOpen: false }
+  const slots = doneSlots(active.length)
+  const size = slots > 0 ? slots : doneView.isOpen ? DONE_MAX : 0
+  const page = pageOf(done, doneView.from, size)
+  const failed = done.filter(w => w.status === 'fail').length
+  const arrow = (key: string, glyph: string, label: string, to: string | null | undefined) => (
+    <Button key={key} label={isDesktop ? label : glyph} dimColor={to === undefined} onPress={() => void (to === undefined ? null : setDone({ ...doneView, from: to }))}>{glyph}</Button>
+  )
+  const doneText = (
+    <Text size="footnote" wrap="truncate">
+      <Text dimColor>{`${slots > 0 ? '' : doneView.isOpen ? '▾ ' : '▸ '}Done · ${done.length}`}</Text>
+      {failed > 0 ? <Text color={RED}>{` · ${failed} failed`}</Text> : null}
+    </Text>
+  )
+  const doneHead = done.length === 0 || (active.length === 0 && done.length <= size) ? null : (
+    <Box key="done-head" flexDirection="column" gap={tight} marginTop={active.length > 0 && isDesktop ? 'xs' : 0}>
+      {active.length > 0 && isDesktop ? <Svg source={RULE} alt="" height={1} /> : null}
+      <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          {slots > 0 ? doneText : (
+            <Button key="done-open" plain label={doneView.isOpen ? 'Hide finished agents' : 'Show finished agents'} onPress={() => void setDone({ round: since, from: null, isOpen: !doneView.isOpen })}>{doneText}</Button>
+          )}
+        </Box>
+        {size > 0 && done.length > size ? (
+          <Box flexDirection="row" alignItems="center" flexShrink={0} gap={1}>
+            <Text size="footnote" dimColor tabular>{`${page.first + 1}${size > 1 ? `–${page.first + page.shown.length}` : ''} of ${done.length}`}</Text>
+            {arrow('done-prev', '▲', 'Later finished agents', page.prev)}
+            {arrow('done-next', '▼', 'Earlier finished agents', page.next)}
+          </Box>
+        ) : null}
+      </Box>
+    </Box>
+  )
+  const agentsCard = active.length + done.length === 0 ? null : card('agents', 'Agents', active.length > 0 ? `${active.length} working` : `${done.length} done`, [
+    ...active.map((w, i) => agentEntry(w, i, true, active.length > CROWD)),
+    doneHead,
+    ...page.shown.map((w, i) => agentEntry(w, doneHead ? i : i + active.length, false)),
+  ])
   const isAll = v.folds['agents-all'] === true
 
   type Past = { key: string; title: string; kind: string; status: Outcome; startedAt: number; endedAt: number }
@@ -512,9 +555,9 @@ export function band(ui: Ui, isRich: boolean, v: View, below: unknown) {
     </Box>
   )
   return (
-    <Box flexDirection="column" gap="sm" paddingX={1} paddingY="sm">
+    <Box flexDirection="column" gap="sm" paddingY="sm">
       {r ? (
-        <Box key="tasks" flexDirection="row" alignItems="center" gap={2}>
+        <Box key="tasks" flexDirection="row" alignItems="center" gap={2} paddingX={1}>
           <Box flexShrink={0}>
             <Svg source={iconSvg('task', CLAUDE)} alt="Tasks" width={ICON_W} height={ICON_H} />
           </Box>
@@ -537,7 +580,8 @@ export function band(ui: Ui, isRich: boolean, v: View, below: unknown) {
           </Box>
         </Box>
       ) : null}
-      <Box key="totals" flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap={2} rowGap="xs">
+      {r ? <Svg key="rule" source={RULE} alt="" height={1} /> : null}
+      <Box key="totals" flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap={2} rowGap="xs" paddingX={1}>
         {totals.map(x => (
           <Box key={x.kind} flexDirection="row" alignItems="center" flexShrink={0} gap={1}>
             <Svg source={iconSvg(x.kind, x.color)} alt={x.name} width={ICON_W} height={ICON_H} />

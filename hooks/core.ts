@@ -166,6 +166,27 @@ export function windowed(steps: Step[], max: number): { hiddenDone: number; show
   return { hiddenDone: from, shown: steps.slice(from, from + max), hiddenNext: steps.length - from - max }
 }
 
+// The Agents card. Every agent at work shows; the finished ones fill the places left
+// up to CROWD, and never more than DONE_MAX. Above CROWD, each agent takes fewer lines.
+export const CROWD = 6
+export const DONE_MAX = 4
+export const doneSlots = (working: number): number => Math.max(0, Math.min(DONE_MAX, CROWD - working))
+
+// The `size` items in sight, from the one with id `from`, and where the arrows lead:
+// an id, null for the start of the list, or undefined where there is no more. Held by
+// id, so the rows being read stay put when another agent finishes.
+export function pageOf<T extends { id: string }>(list: T[], from: string | null, size: number): { first: number; shown: T[]; prev: string | null | undefined; next: string | undefined } {
+  const at = Math.max(0, list.findIndex(x => x.id === from))
+  const first = Math.min(at, Math.max(0, list.length - size))
+  const back = first - size
+  return {
+    first,
+    shown: list.slice(first, first + size),
+    prev: first === 0 ? undefined : back <= 0 ? null : list[back]!.id,
+    next: list[first + size] ? list[Math.min(first + size, list.length - size)]!.id : undefined,
+  }
+}
+
 type Item = { content: string; status: StepStatus }
 
 function settle(p: Plan, now: number): Plan {

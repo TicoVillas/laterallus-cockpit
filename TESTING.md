@@ -7,8 +7,10 @@ Run `/cockpit demo`. Your real session is not touched.
 | Time | What you see |
 | --- | --- |
 | 0:00 | A list of 6 tasks, the first in progress; one earlier agent in Agent history |
-| 0:17 | Two agents in Agents, their bars filling from the left |
+| 0:17 | Agents join, up to 11 at once, one bar each, filling from the left |
 | 0:23 | "No signal" on one agent; Codex joins |
+| 0:26 | `Done` counts the finished agents without listing them |
+| 0:31 | With fewer than 6 at work, finished agents fill the places left; the arrows go through the rest |
 | 0:32 | A server and tests in Background |
 | 0:40 | A test ends in `?`; the 7-day limit gets ⚠ |
 | 0:43 | The build ends in `✗ exit 1` |

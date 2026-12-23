@@ -29,7 +29,7 @@ The Timeline pane and `/timeline` are gone. The cockpit panel (`/cockpit`) repla
 - **Usage:** context and the 5-hour and 7-day limits. The mark on a ring is where even use would be by now; ⚠ means the limit runs out before it resets, at the window's average rate.
 - **Tasks:** always in sight. The last list stays until another replaces it, with the time each task took and the agents working under it. With no list, it shows the latest actions.
 - **Files:** the project's tree with git marks, lines changed and sizes. It shows 15 rows, and more on demand. A press opens a folder; two presses open a file in its default app. It follows Claude and its agents: the folders above a file they touch open, the rows move to it and a light runs across its name, purple when read, orange when written, green when committed. About 10 seconds after the last touch, the folders the mod opened close again; yours stay as you left them. The buttons at the top go up a folder, come back, show or hide hidden files, switch sizes and ages, show only the files touched this session, fold the tree, stop following and refresh. The choices for hidden files, sizes and following are kept for your next sessions.
-- **Agents:** this round's agents and Codex runs, working or done. A round starts with each request of yours.
+- **Agents:** this round's agents and Codex runs. Every one at work shows, in fewer lines each when there are more than 6. The finished ones fill the places left up to 6, at most 4 at a time; the arrows go through the rest. With 6 or more at work only their count shows, and a press lists them. A round starts with each request of yours.
 - **Background:** commands, monitors and workflows.
 - **Task history:** past lists and finished background commands.
 - **Agent history:** agents and Codex runs from earlier rounds.
@@ -40,7 +40,7 @@ The Timeline pane and `/timeline` are gone. The cockpit panel (`/cockpit`) repla
 
 ## The band
 
-The current task, with its progress bar, and one line with what the session has used: the tokens spent by Claude, by its agents and by Codex, then how much of the 5-hour and 7-day limits is gone. Tokens are new input, cache writes and output, not cache reads. A limit changes color as it fills, and ⚠ means it runs out before it resets. Agents have their rows in the panel.
+The current task, with its progress bar, and, under a thin rule, one line with what the session has used: the tokens spent by Claude, by its agents and by Codex, then how much of the 5-hour and 7-day limits is gone. Tokens are new input, cache writes and output, not cache reads. A limit changes color as it fills, and ⚠ means it runs out before it resets. Agents have their rows in the panel.
 
 ## Options
 
