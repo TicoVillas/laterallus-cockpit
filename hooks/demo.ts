@@ -96,15 +96,17 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost
     ...(is(0) && !is(4) ? [{ path: `${root}/README.md`, kind: 'read' as const, at: now }] : []),
     ...(is(8) && !is(16) ? [{ path: `${root}/plan.md`, kind: 'write' as const, at: now }] : []),
     ...(is(17) && !is(27) ? [{ path: `${root}/hooks/draw.tsx`, kind: 'read' as const, at: now }] : []),
-    ...(is(56) && !isOver ? [{ path: `${root}/hooks/panel.tsx`, kind: 'write' as const, at: now }] : []),
+    ...(is(56) && !is(61) ? [{ path: `${root}/hooks/panel.tsx`, kind: 'write' as const, at: now }] : []),
+    ...(is(61) && !is(68) ? ['package.json', 'hooks/panel.tsx'].map(name => ({ path: `${root}/${name}`, kind: 'commit' as const, at: now })) : []),
   ]
 
   return {
     files: {
       files: demoFiles(now),
-      view: { ...FIRST_VIEW, expanded: [`${root}/hooks`] },
+      view: { ...FIRST_VIEW, expanded: is(17) ? [`${root}/hooks`] : [] },
       sizes: { [`${root}/.git`]: 1_300_000, [`${root}/docs`]: 456_000, [`${root}/hooks`]: 60_200, [`${root}/node_modules`]: 72_300_000, [`${root}/tests`]: 271_000 },
       heat,
+      touched: [],
     },
     isDemo: true,
     now,

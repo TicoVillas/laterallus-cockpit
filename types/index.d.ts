@@ -95,11 +95,21 @@ export type FilesView = {
   column: 'size' | 'age'
   limit: number
   selected: string | null
-  // Light the files Claude and its agents touch.
+  // Follow the files Claude and its agents touch: light them, open their folders.
   isLive: boolean
+  // Only what was touched this session, with the folders above.
+  isTouchedOnly: boolean
+  // The folders closed by hand while only touched files show; there all start open.
+  folded: string[]
+  // The folders the mod opened to show a file, and when something in them was last touched.
+  opened: Record<string, number>
+  // The file the rows in sight move to.
+  focus: { path: string; at: number } | null
+  // `root` is another repository, where Claude went to work.
+  isAway: boolean
 }
-// A file a tool just read or wrote.
-export type Heat = { path: string; kind: 'read' | 'write'; at: number }
+// A file a tool just read, wrote or committed.
+export type Heat = { path: string; kind: 'read' | 'write' | 'commit'; at: number }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -124,6 +134,8 @@ declare module 'claude-code' {
       filesView: Shaped<FilesView>
       dirSizes: Record<string, number>
       heat: Shaped<Heat[]>
+      // Every file touched this session.
+      touched: string[]
     }
   }
 }

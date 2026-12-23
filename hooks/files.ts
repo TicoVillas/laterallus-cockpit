@@ -7,8 +7,12 @@ export const ROWS = 15
 export const ROWS_MAX = 120
 // How long a file Claude touched stays lit.
 export const HEAT_MS = 8_000
+// How long after its last touch the rows leave a file and the folders opened for it close.
+export const FOLLOW_MS = 10_000
+// One command may touch thousands of files: this many are followed.
+export const FOLLOW_MAX = 12
 
-export const FIRST_VIEW: FilesView = { root: null, expanded: [], showHidden: true, column: 'size', limit: ROWS, selected: null, isLive: true }
+export const FIRST_VIEW: FilesView = { root: null, expanded: [], showHidden: true, column: 'size', limit: ROWS, selected: null, isLive: true, isTouchedOnly: false, folded: [], opened: {}, focus: null, isAway: false }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -33,18 +37,76 @@ export function openDirs(root: string, expanded: string[]): string[] {
   return expanded.filter(d => d !== root && inside(root, d) && isShown(d))
 }
 
+// The folders between the root and a path, the closest first.
+export function above(root: string, path: string): string[] {
+  const dirs: string[] = []
+  if (inside(root, path)) for (let dir = dirname(path); dir !== root && inside(root, dir); dir = dirname(dir)) dirs.push(dir)
+  return dirs
+}
+
+// The folders that stand open: the person's and the mod's or, with only touched files in
+// sight, every folder above one.
+export function standing(root: string, view: FilesView, touched: string[]): string[] {
+  if (!view.isTouchedOnly) return view.expanded
+  const folded = new Set(view.folded)
+  return [...new Set(touched.flatMap(p => above(root, p)))].filter(d => !folded.has(d))
+}
+
+const isBuried = (path: string) => /\/(?:\.git|node_modules)\//.test(path)
+
+// Opens the way to the files just touched and moves the rows to the last one.
+export function reveal(view: FilesView, root: string, paths: string[], at: number): FilesView {
+  const seen = paths.filter(p => inside(root, p) && p !== root && !isBuried(p)).slice(0, FOLLOW_MAX)
+  if (!view.isLive || seen.length === 0) return view
+  const expanded = new Set(view.expanded)
+  const opened = { ...view.opened }
+  for (const dir of seen.flatMap(p => above(root, p))) {
+    // A folder the person opened stays theirs.
+    if (!expanded.has(dir) || dir in opened) opened[dir] = at
+    expanded.add(dir)
+  }
+  return { ...view, expanded: [...expanded], opened, focus: { path: seen.at(-1)!, at } }
+}
+
+// Closes what the mod opened, once nothing in it was touched for a while.
+export function settle(view: FilesView, now: number): FilesView {
+  const over = new Set(Object.entries(view.opened).filter(([, at]) => now - at >= FOLLOW_MS).map(([dir]) => dir))
+  const isOver = view.focus !== null && now - view.focus.at >= FOLLOW_MS
+  if (over.size === 0 && !isOver) return view
+  return {
+    ...view,
+    expanded: view.expanded.filter(d => !over.has(d)),
+    opened: Object.fromEntries(Object.entries(view.opened).filter(([dir]) => !over.has(dir))),
+    focus: isOver ? null : view.focus,
+  }
+}
+
+// What the person presses keeps the folders around it open.
+export function claim(view: FilesView, path: string): FilesView {
+  return { ...view, opened: Object.fromEntries(Object.entries(view.opened).filter(([dir]) => !inside(dir, path))) }
+}
+
 export type Row = { node: FileNode; depth: number; isOpen: boolean }
 
-export function rowsOf(files: Files, view: FilesView): Row[] {
-  const open = new Set(view.expanded)
+export function rowsOf(files: Files, view: FilesView, touched: string[]): Row[] {
+  const open = new Set(standing(files.root, view, touched))
+  const only = view.isTouchedOnly ? new Set(touched.flatMap(p => [p, ...above(files.root, p)])) : null
   const walk = (dir: string, depth: number): Row[] =>
     (files.dirs[dir] ?? [])
-      .filter(n => view.showHidden || !n.name.startsWith('.'))
+      .filter(n => (view.showHidden || !n.name.startsWith('.')) && (!only || only.has(n.path)))
       .flatMap(n => {
         const isOpen = n.kind === 'dir' && open.has(n.path)
         return [{ node: n, depth, isOpen }, ...(isOpen ? walk(n.path, depth + 1) : [])]
       })
   return walk(files.root, 0)
+}
+
+// The rows in sight: the first ones or, past them, those around the file being followed.
+export function windowOf(rows: Row[], view: FilesView): { from: number; shown: Row[] } {
+  const limit = Math.min(view.limit, ROWS_MAX)
+  const at = view.focus ? rows.findIndex(r => r.node.path === view.focus!.path) : -1
+  const from = at < limit ? 0 : Math.min(at - Math.floor(limit / 2), rows.length - limit)
+  return { from, shown: rows.slice(from, from + limit) }
 }
 
 // The row each touched file lights: its own or, folded away, the closest folder in sight.
@@ -55,7 +117,7 @@ export function litRows(rows: Row[], heat: Heat[], now: number): Map<string, Hea
     if (now - h.at >= HEAT_MS) continue
     let path = h.path
     while (!shown.has(path) && path !== dirname(path)) path = dirname(path)
-    if (shown.has(path) && lit.get(path) !== 'write') lit.set(path, h.kind)
+    if (shown.has(path) && !(h.kind === 'read' && lit.has(path))) lit.set(path, h.kind)
   }
   return lit
 }
@@ -154,6 +216,21 @@ export function parseLines(stdout: string, root: string, prefix: string): Map<st
   }
   return lines
 }
+
+// The files of `git status --porcelain=v1 -z -uall` that are on the disk.
+export function changedPaths(stdout: string, root: string, prefix: string): string[] {
+  const parts = stdout.split('\0')
+  const paths: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const rec = parts[i]!
+    if (/[RC]/.test(rec.slice(0, 2))) i++
+    const rel = rec.slice(3)
+    if (rel.startsWith(prefix) && rel.length > prefix.length && !rec.slice(0, 2).includes('D')) paths.push(join(root, rel.slice(prefix.length)))
+  }
+  return paths
+}
+
+export const isCommit = (command: string) => /\bgit\b[^|;&\n]*\scommit\b/.test(command)
 
 export function annotate(nodes: FileNode[], root: string, git: GitState, lines: Map<string, [number, number]>): FileNode[] {
   const isUnder = (path: string, set: Set<string>) => {

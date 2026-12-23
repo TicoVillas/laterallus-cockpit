@@ -4,7 +4,8 @@ import type { TestBody } from 'claude-code/testing'
 import { applyPlan, codexKind, pace, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
 import { demoView } from './demo'
 import type { FileNode, Worker } from '../types'
-import { FIRST_VIEW, litRows, openDirs, parseLines, parseStatus, rowsOf, sizeText } from './files'
+import { changedPaths, claim, FIRST_VIEW, isCommit, litRows, openDirs, parseLines, parseStatus, reveal, rowsOf, settle, sizeText, windowOf } from './files'
+import { materialOf } from './file-icons'
 
 const T0 = Date.UTC(2026, 11, 22, 12, 0, 0)
 const H = 3_600_000
@@ -116,16 +117,51 @@ describe('files', () => {
     expect(l.get('/r/app/b.ts')).toEqual([2, 0])
   })
 
+  test('the tree opens the way to a file and closes it again, never what the person opened', () => {
+    const at = 1_000
+    const mine = { ...FIRST_VIEW, expanded: ['/r/a'] }
+    const v = reveal(mine, '/r', ['/r/a/b/c/x.ts'], at)
+    expect(v.expanded).toEqual(['/r/a', '/r/a/b/c', '/r/a/b'])
+    expect(settle(v, at + 9_000)).toBe(v)
+    const later = settle(v, at + 10_000)
+    expect(later.expanded).toEqual(['/r/a'])
+    expect(later.focus).toBe(null)
+    // Pressing something in there makes its folders the person's.
+    expect(settle(claim(v, '/r/a/b/y.ts'), at + 10_000).expanded).toEqual(['/r/a', '/r/a/b'])
+    // Outside the tree, in a dependency, or with following off: nothing moves.
+    expect(reveal(mine, '/r', ['/q/x.ts', '/r/node_modules/p/x.js'], at)).toBe(mine)
+    const off = { ...mine, isLive: false }
+    expect(reveal(off, '/r', ['/r/a/b/x.ts'], at)).toBe(off)
+  })
+
+  test('the rows in sight move to the file being followed', () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({ node: { path: `/r/f${i}`, name: `f${i}`, kind: 'file' as const, size: 0, mtime: 0, git: null, isIgnored: false, lines: null }, depth: 0, isOpen: false }))
+    const from = (path: string | null) => windowOf(rows, { ...FIRST_VIEW, focus: path ? { path, at: 0 } : null }).from
+    expect([from(null), from('/r/f14'), from('/r/f20'), from('/r/f39'), from('/r/gone')]).toEqual([0, 0, 13, 25, 0])
+    const heat = [{ path: '/r/f20', kind: 'write' as const, at: 0 }]
+    expect(litRows(windowOf(rows, { ...FIRST_VIEW, focus: { path: '/r/f20', at: 0 } }).shown, heat, 1).size).toBe(1)
+  })
+
+  test('changed files, commits and icons are told apart', () => {
+    expect(changedPaths(' M app/a.ts\0?? app/new/b.ts\0R  app/c.ts\0app/old.ts\0 D app/gone.ts\0 M other/x\0', '/r/app', 'app/')).toEqual(['/r/app/a.ts', '/r/app/new/b.ts', '/r/app/c.ts'])
+    expect(['git commit -m x', 'git -C /a commit', 'git log', 'echo x | commit'].map(isCommit)).toEqual([true, true, false, false])
+    expect([materialOf('a.test.ts'), materialOf('Cargo.toml'), materialOf('constructor'), materialOf('x.toString')]).toEqual(['test-ts', 'rust', undefined, undefined])
+  })
+
   test('rows follow the open folders, and a file folded away lights its folder', () => {
     const n = (path: string, kind: 'dir' | 'file'): FileNode => ({ path, name: path.split('/').at(-1)!, kind, size: 0, mtime: 0, git: null, isIgnored: false, lines: null })
     const files = { root: '/r', isHome: true, branch: null, counts: { added: 0, modified: 0, deleted: 0 }, dirs: { '/r': [n('/r/.x', 'dir'), n('/r/a', 'dir'), n('/r/z.ts', 'file')], '/r/a': [n('/r/a/b.ts', 'file')] } }
-    const names = (view: object) => rowsOf(files, { ...FIRST_VIEW, ...view }).map(r => r.node.name)
+    const names = (view: object) => rowsOf(files, { ...FIRST_VIEW, ...view }, []).map(r => r.node.name)
     expect(names({})).toEqual(['.x', 'a', 'z.ts'])
     expect(names({ expanded: ['/r/a'], showHidden: false })).toEqual(['a', 'b.ts', 'z.ts'])
     expect(openDirs('/r', ['/r/a', '/r/c/d', '/q'])).toEqual(['/r/a'])
     const heat = [{ path: '/r/a/b.ts', kind: 'write' as const, at: 0 }]
-    expect([...litRows(rowsOf(files, FIRST_VIEW), heat, 1_000)]).toEqual([['/r/a', 'write']])
-    expect(litRows(rowsOf(files, FIRST_VIEW), heat, 60_000).size).toBe(0)
+    expect([...litRows(rowsOf(files, FIRST_VIEW, []), heat, 1_000)]).toEqual([['/r/a', 'write']])
+    expect(litRows(rowsOf(files, FIRST_VIEW, []), heat, 60_000).size).toBe(0)
+    // Only what was touched, with the folders above, which stand open until folded by hand.
+    const only = (view: object) => rowsOf(files, { ...FIRST_VIEW, isTouchedOnly: true, ...view }, ['/r/a/b.ts']).map(r => r.node.name)
+    expect(only({})).toEqual(['a', 'b.ts'])
+    expect(only({ folded: ['/r/a'] })).toEqual(['a'])
     expect([sizeText(642), sizeText(4_800), sizeText(115_000_000)]).toEqual(['642 B', '4.7 KB', '110 MB'])
   })
 })
@@ -140,7 +176,12 @@ const USAGE = {
 type On = Parameters<TestBody>[1]
 type Api = Parameters<TestBody>[0]
 
-async function begin($: Api, on: On, stdoutOf: (argv: string[]) => string = () => '') {
+async function begin($: Api, on: On, stdoutOf: (argv: string[]) => string = () => '', kept: Record<string, unknown> = {}) {
+  on('store.get', (_, e) => ({ value: kept[e.key] }) as never)
+  on('store.set', (_, e) => {
+    kept[e.key] = e.value
+    return { value: undefined } as never
+  })
   const time = mock.clock(on, { now: T0 })
   on('command.register', () => ({ value: { command: 'cockpit' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -386,3 +427,90 @@ for (const kind of ['desktop', 'terminal', 'question'] as const) {
     await ui.unmount()
   })
 }
+
+test('the Files card follows Claude: an edit, a command, a commit, another repository', async ($, on) => {
+  const node = (name: string, kind: 'file' | 'dir' = 'file') => ({ name, kind, size: 1, mtimeMs: T0, isLink: false })
+  const disk: Record<string, ReturnType<typeof node>[]> = {
+    '/work/shop': [node('src', 'dir'), ...Array.from({ length: 19 }, (_, i) => node(`f${i + 1}.ts`))],
+    '/work/shop/src': [node('deep', 'dir')],
+    '/work/shop/src/deep': [node('a.ts')],
+    '/work/api': [node('main.go')],
+  }
+  let status = ''
+  const kept: Record<string, unknown> = { files: { showHidden: false, column: 'size', isLive: true } }
+  on('session.root', () => ({ value: '/work/shop' }) as never)
+  on('fs.list', (_, e) => ({ value: disk[(e as { path: string }).path] ?? [] }) as never)
+  // Only f18 changed after the command began.
+  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: 1, mtimeMs: (e as { path: string }).path.endsWith('f18.ts') ? T0 + 3_600_000 : 0 } }) as never)
+  on('tool.call', () => ({ result: {} }) as never)
+  const time = await begin($, on, argv => {
+    const a = argv.join(' ')
+    if (a.includes('--show-toplevel')) return '/work/api\n'
+    if (a.includes('--untracked-files=all')) return status
+    if (a.includes('status')) return '## main\0'
+    if (a.includes('log -1')) return `${T0 / 1_000 + 3_600}\n`
+    if (a.includes('diff-tree')) return 'src/deep/a.ts\0'
+    return ''
+  }, kept)
+  await time.advance(1_000)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  const shows = async (key: string) => (await ui.find({ key })) !== undefined
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+
+  // An edit opens the way to the file, whose name gleams, and it closes by itself.
+  await $.tool.call({ tool: 'Edit', file_path: '/work/shop/src/deep/a.ts', old_string: 'a', new_string: 'b' } as never)
+  await time.advance(100)
+  expect(await shows('gleam:/work/shop/src/deep/a.ts')).toBe(true)
+  await time.advance(12_000)
+  expect(await shows('open:/work/shop/src/deep/a.ts')).toBe(false)
+
+  // A command's file, past the first 15 rows.
+  status = ' M f2.ts\0 M f18.ts\0'
+  await $.tool.call({ tool: 'Bash', command: 'sed -i s/a/b/ f18.ts' } as never)
+  await time.advance(100)
+  expect(await shows('gleam:/work/shop/f18.ts')).toBe(true)
+  expect(await shows('gleam:/work/shop/f2.ts')).toBe(false)
+  await time.advance(12_000)
+  expect(await shows('open:/work/shop/f18.ts')).toBe(false)
+
+  // A commit lights what it took.
+  status = ''
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+  await time.advance(100)
+  expect(await shows('gleam:/work/shop/src/deep/a.ts')).toBe(true)
+
+  // Only what was touched; a press on a gleaming name selects it.
+  await ui.press({ key: 'files-touched' })
+  expect(await shows('open:/work/shop/f18.ts')).toBe(true)
+  expect(await shows('open:/work/shop/f2.ts')).toBe(false)
+  await ui.post({ open: '/work/shop/src/deep/a.ts' }, { in: 'gleam:/work/shop/src/deep/a.ts' })
+  await ui.press({ key: 'files-touched' })
+  expect(await shows('open:/work/shop/f2.ts')).toBe(true)
+
+  // The second write in a row elsewhere takes the tree there; the home button brings it back.
+  const away = () => $.tool.call({ tool: 'Write', file_path: '/work/api/main.go', content: '' } as never)
+  await away()
+  await time.advance(100)
+  expect(await has(/^shop$/)).toBe(true)
+  await away()
+  await time.advance(100)
+  expect(await has(/^api$/)).toBe(true)
+  await ui.press({ key: 'files-home' })
+  expect(await has(/^shop$/)).toBe(true)
+
+  // The buttons' choices are kept for the next session.
+  await ui.press({ key: 'files-column' })
+  expect(kept.files).toEqual({ showHidden: false, column: 'age', isLive: true })
+  await ui.unmount()
+})
+
+test('120 rows of the heaviest icons still draw', async ($, on) => {
+  on('session.root', () => ({ value: '/work/shop' }) as never)
+  on('fs.list', () => ({ value: Array.from({ length: 200 }, (_, i) => ({ name: `a-rather-long-file-name-${i}.svelte`, kind: 'file', size: 1, mtimeMs: T0, isLink: false })) }) as never)
+  const time = await begin($, on)
+  await time.advance(1_000)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  for (let i = 0; i < 7; i++) await ui.press({ key: 'files-more' })
+  expect(await ui.find({ type: 'Text', text: /^120 of 200$/ })).toBeTruthy()
+  await ui.unmount()
+})
