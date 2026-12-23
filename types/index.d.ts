@@ -111,6 +111,15 @@ export type FilesView = {
 // A file a tool just read, wrote or committed.
 export type Heat = { path: string; kind: 'read' | 'write' | 'commit'; at: number }
 
+// What the person asked of the finished agents in the Agents card. It holds for one round.
+export type DoneView = {
+  round: number
+  // The first one in sight; null follows the latest to finish.
+  from: string | null
+  // Shown even while many agents work.
+  isOpen: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'laterallus-progress': {
@@ -129,6 +138,7 @@ declare module 'claude-code' {
       trail: Shaped<Done[]>
       // The cards the person folded or unfolded; the others follow the default.
       folds: Record<string, boolean>
+      doneView: Shaped<DoneView>
       demoFrom: number | null
       files: Shaped<Files | null>
       filesView: Shaped<FilesView>

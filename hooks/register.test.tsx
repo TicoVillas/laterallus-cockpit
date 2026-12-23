@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { TestBody } from 'claude-code/testing'
-import { applyPlan, codexKind, pace, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
+import { applyPlan, codexKind, doneSlots, pace, pageOf, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
 import { demoView } from './demo'
 import type { FileNode, Worker } from '../types'
 import { changedPaths, claim, FIRST_VIEW, isCommit, litRows, openDirs, parseLines, parseStatus, reveal, rowsOf, settle, sizeText, windowOf } from './files'
@@ -84,6 +84,23 @@ describe('rules', () => {
     // Its own task list is exact.
     const steps = (['completed', 'in_progress', 'pending', 'pending'] as const).map((status, i) => ({ id: `${i}`, name: `${i}`, status, startedAt: null, endedAt: null }))
     expect(progressOf({ ...w, plan: { title: null, steps, startedAt: 0, endedAt: null, isCanceled: false } }, [], 900_000)).toBe(0.25)
+  })
+
+  test('finished agents fill the places left, and the page holds while others finish', () => {
+    expect([10, 7, 6, 5, 4, 3, 2, 1, 0].map(doneSlots)).toEqual([0, 0, 0, 1, 2, 3, 4, 4, 4])
+    const list = (...ids: number[]) => ids.map(i => ({ id: `${i}` }))
+    const nine = list(9, 8, 7, 6, 5, 4, 3, 2, 1)
+    const top = pageOf(nine, null, 4)
+    expect([top.prev, top.next]).toEqual([undefined, '5'])
+    const mid = pageOf(nine, '5', 4)
+    expect(mid.shown.map(x => x.id)).toEqual(['5', '4', '3', '2'])
+    expect([mid.prev, mid.next]).toEqual([null, '4'])
+    // The last page is a full one.
+    const last = pageOf(nine, '4', 4)
+    expect([last.shown.length, last.prev, last.next]).toEqual([4, '8', undefined])
+    expect(pageOf([{ id: '10' }, ...nine], '5', 4).shown).toEqual(mid.shown)
+    expect(pageOf(nine, 'gone', 4).first).toBe(0)
+    expect(pageOf(nine, null, 0).shown).toEqual([])
   })
 
   test('notices, Codex and requests', () => {
@@ -514,3 +531,50 @@ test('120 rows of the heaviest icons still draw', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /^120 of 200$/ })).toBeTruthy()
   await ui.unmount()
 })
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`every agent at work shows; the finished ones come back as places free up: ${surface}`, async ($, on) => {
+    let n = 0
+    on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: `ag${++n}` }))
+    const time = await begin($, on)
+    for (let i = 1; i <= 10; i++) await $.agent.spawn({ tool_use_id: `u${i}`, prompt: 'p', description: `Job ${i}.`, subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm' } as never)
+    const end = async (i: number) => {
+      await time.advance(1_000)
+      await $.turn.complete({ turnId: `ag${i}`, agentId: `ag${i}`, answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+    }
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    const has = async (text: RegExp) => Boolean(await ui.find({ type: 'Text', text }))
+    const jobs = async () => {
+      const seen: number[] = []
+      for (let i = 1; i <= 10; i++) if (await has(new RegExp(`Job ${i}\\.`))) seen.push(i)
+      return seen
+    }
+    expect(await jobs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    // A crowd: no model or state under each.
+    expect(await has(/Sonnet 5.6/)).toBe(false)
+    for (const i of [1, 2, 3, 4]) await end(i)
+    expect(await has(/^6 working$/)).toBe(true)
+    expect(await has(/Done · 4/)).toBe(true)
+    expect(await has(/Sonnet 5.6/)).toBe(true)
+    expect(await jobs()).toEqual([5, 6, 7, 8, 9, 10])
+    // Hidden, not gone.
+    await ui.press({ key: 'done-open' })
+    expect(await jobs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    await ui.press({ key: 'done-open' })
+    await end(5)
+    expect(await jobs()).toEqual([5, 6, 7, 8, 9, 10])
+    for (const i of [6, 7, 8, 9]) await end(i)
+    expect(await jobs()).toEqual([6, 7, 8, 9, 10])
+    await ui.press({ key: 'done-next' })
+    expect(await jobs()).toEqual([2, 3, 4, 5, 10])
+    // One more finishes: the page being read stays.
+    await end(10)
+    expect(await jobs()).toEqual([2, 3, 4, 5])
+    await ui.press({ key: 'done-next' })
+    expect(await jobs()).toEqual([1, 2, 3, 4])
+    await ui.press({ key: 'done-prev' })
+    await ui.press({ key: 'done-prev' })
+    expect(await jobs()).toEqual([7, 8, 9, 10])
+    await ui.unmount()
+  })
+}

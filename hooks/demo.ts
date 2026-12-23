@@ -48,7 +48,7 @@ function demoFiles(now: number): Files {
 }
 
 // The demo `ms` after it began, with `now` on the real clock.
-export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost'> {
+export function demoView(ms: number, now: number): Omit<View, 'folds' | 'doneView' | 'hasCost'> {
   const from = now - ms
   const at = (s: number) => from + s * S
   const is = (s: number) => ms >= s * S
@@ -70,6 +70,8 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost
   const nested = 'Split across agents'
   // One from an earlier round, already in Agent history.
   const past = is(0) ? worker({ id: 'dz', name: 'Tesla', color: 4, title: 'Earlier research' }, -300, -240, 'ok') : []
+  // Eight more, so the card goes from a crowd to a few.
+  const CROWD: ReadonlyArray<readonly [string, number]> = [['Plato', 24], ['Sun Tzu', 26], ['Da Vinci', 28], ['Newton', 30], ['Frida Kahlo', 35], ['Beauvoir', 38], ['Santos Dumont', 48], ['Von Neumann', 58]]
   const workers = [
     ...past.map(w => ({ ...w, tokens: 31_000 })),
     ...worker({ id: 'da', name: 'Archimedes', title: 'Map the components', action: 'Reading draw.tsx', step: nested }, 17, 27, 'ok'),
@@ -77,6 +79,7 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost
     ...worker({ id: 'db', name: 'Ada Lovelace', color: 1, title: 'Compare the options', step: nested, seenAt: is(23) ? now - 2 * MIN - (ms - 23 * S) : now }, 18, 31, 'ok'),
     ...worker({ id: 'dc', kind: 'codex', name: 'Gutenberg', title: 'Codex review', model: 'gpt-6.1-sol', action: is(34) ? 'Wrapping up' : 'Investigating' }, 22, 42, 'ok'),
     ...worker({ id: 'dd', name: 'Galileo', color: 3, title: 'Run the old suite', action: 'Running the tests' }, 34, 44, 'fail'),
+    ...CROWD.flatMap(([name, end], i) => worker({ id: `e${i}`, name, color: i, title: `Check batch ${i + 1}`, action: 'Reading the items', step: nested }, 19 + i / 4, end, 'ok')),
   ]
 
   const job = (id: string, title: string, kind: Job['kind'], a: number, b: number, status: Outcome, note: string | null): Job[] =>
@@ -112,7 +115,7 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'hasCost
     now,
     mainTokens: Math.round(20_000 + beat * 4_000),
     live: { model: 'claude-opus-5-6', effort: 'medium', action: action ? { id: 'd', text: action[1], at: at(action[0]) } : null },
-    turn: { startedAt: from, endedAt: isOver ? at(64) : null, isAborted: false, tools: Math.floor(beat / 2), edits: is(56) ? 3 : is(12) ? 1 : 0, errors: is(43) ? 1 : 0, agents: is(34) ? 3 : is(18) ? 2 : is(17) ? 1 : 0, costFrom: 0 },
+    turn: { startedAt: from, endedAt: isOver ? at(64) : null, isAborted: false, tools: Math.floor(beat / 2), edits: is(56) ? 3 : is(12) ? 1 : 0, errors: is(43) ? 1 : 0, agents: workers.filter(w => w.kind === 'agent' && w.startedAt >= from).length, costFrom: 0 },
     usage: {
       tokens: Math.round(300_000 + beat * 8_000),
       window: 1_000_000,
