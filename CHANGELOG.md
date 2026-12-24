@@ -2,6 +2,12 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.1.0
+
+- Background: each command under whoever started it, and the finished ones in one line that opens.
+- The commands of agents, and those that end mid-turn, now show how they ended instead of `?`.
+- The current task has a small crab at work, and running commands a turning ring.
+
 ## 2.0.0
 
 - **New name:** `laterallus-progress` is now `laterallus-cockpit`. [How to switch](docs/guide.md#coming-from-laterallus-progress).

@@ -2,11 +2,12 @@
 // the others the same lines in text.
 import type { Elements } from 'claude-code'
 import type { Done, DoneView, Job, Live, Outcome, Plan, Step, TestRun, TestsView, Turn, Usage, Wait, Worker } from '../types'
-import { CALENDAR_COLOR, CLOCK_COLOR, CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
+import { CALENDAR_COLOR, CLOCK_COLOR, CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg, SPIN, spinSvg, WORKER_H, WORKER_W, workingSvg } from './agents'
 import { clock, CROWD, DONE_MAX, doneSlots, isSilent, levelOf, modelText, pace, pageOf, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
 import type { Level, Pace } from './core'
 import { filesBody, filesHeader } from './files-view'
 import type { FilesAct, FilesState } from './files-view'
+import type { SpinnerProps } from './spinner'
 
 export type View = {
   now: number
@@ -72,6 +73,7 @@ const workerColor = (w: Worker) => (w.kind === 'codex' ? CODEX_COLOR : COLORS[w.
 // Past agents in sight before "Show all".
 const PAST_SHOWN = 5
 const FAILURES_SHOWN = 5
+const JOBS_SHOWN = 10
 
 const STATE: Record<Outcome, string> = { running: 'Thinking', ok: '✓ Done', fail: '✗ Failed', cancel: '– Stopped', unknown: '? Check the result' }
 
@@ -125,7 +127,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const doneCount = (p: Plan) => p.steps.filter(s => s.status === 'completed').length
 
 export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown, act: (a: FilesAct) => unknown, setDone: (d: DoneView) => unknown, setTests: (t: TestsView) => unknown) {
-  const { Box, Text, Button, Svg } = ui
+  const { Box, Text, Button, Svg, Client } = ui
   const isDesktop = surface === 'desktop'
   const tight = isDesktop ? 'xs' : 0
   const since = v.roundFrom
@@ -133,8 +135,8 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
   const waiting = visibleWaits(v.waits, v.now)
   const owned = new Set(v.workers.flatMap(w => (w.taskId ? [w.taskId] : [])))
   const allJobs = v.jobs.filter(j => !owned.has(j.id))
-  // What failed, or ended without saying how, stays in sight until your next request; the rest goes to History.
-  const isShown = (x: { endedAt: number | null; status: Outcome }) => x.endedAt === null || ((x.status === 'fail' || x.status === 'unknown') && x.endedAt >= since)
+  // What failed stays in sight until your next request.
+  const isShown = (x: { endedAt: number | null; status: Outcome }) => x.endedAt === null || (x.status === 'fail' && x.endedAt >= since)
   const active = v.workers.filter(w => w.endedAt === null)
   const jobs = allJobs.filter(isShown)
   const running = active.length + jobs.filter(j => j.endedAt === null).length
@@ -179,6 +181,24 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
       g.isShort ? LEVEL[g.level] : undefined,
     )
 
+  // A row under way: its mark moves where the surface can, and rests once Claude stops.
+  const marked = (key: string, color: string, text: JSX.Element, isTask = false) => {
+    const isMoving = !isTask || isWorking
+    const mark = isDesktop && isMoving
+      ? isTask
+        ? <Svg source={workingSvg(color)} alt="In progress" width={WORKER_W} height={WORKER_H} />
+        : <Svg source={spinSvg(color)} alt="Running" width={SPIN} height={SPIN} />
+      : surface === 'terminal' && isMoving
+        ? <Client key={`spin:${key}`} module="./spinner.tsx" props={{ color } satisfies SpinnerProps} />
+        : <Text color={color}>●</Text>
+    return (
+      <Box flexDirection="row" alignItems="center" gap={1}>
+        <Box flexShrink={0}>{mark}</Box>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>{text}</Box>
+      </Box>
+    )
+  }
+
   const stepRow = (s: Step, below: unknown) => {
     const isNow = s.status === 'in_progress'
     const isDone = s.status === 'completed'
@@ -187,10 +207,12 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
       <Box key={s.id} flexDirection="column">
         {pair(
           'row',
-          <Text wrap="truncate">
-            <Text color={isNow ? CLAUDE : isDone ? GREEN : undefined} dimColor={!isNow && !isDone}>{isDone ? '✓ ' : isNow ? '● ' : '○ '}</Text>
-            <Text bold={isNow} dimColor={isDone} strikethrough={isDone}>{s.name}</Text>
-          </Text>,
+          isNow ? marked(`step:${s.id}`, CLAUDE, <Text bold wrap="truncate">{s.name}</Text>, true) : (
+            <Text wrap="truncate">
+              <Text color={isDone ? GREEN : undefined} dimColor={!isDone}>{isDone ? '✓ ' : '○ '}</Text>
+              <Text dimColor={isDone} strikethrough={isDone}>{s.name}</Text>
+            </Text>
+          ),
           ms !== null && (isNow || ms >= 1_000) ? clock(ms) : null,
         )}
         {below as JSX.Element}
@@ -363,10 +385,48 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
   ])
   const isAll = v.folds['agents-all'] === true
 
+  // Background: what runs and what failed, under whoever started it; the rest of this round
+  // in one line that opens.
+  const jobsOver = allJobs.filter(j => j.endedAt !== null && j.endedAt >= since && j.status !== 'fail').sort(byEnd)
+  const isJobsOpen = v.folds['jobs-done'] === true
+  const jobRow = (j: Job, color: string) => {
+    const facts = j.note ?? (j.kind === 'shell' ? null : JOB[j.kind])
+    const text = (
+      <Text wrap="truncate" dimColor={j.endedAt !== null && j.status !== 'fail'}>
+        {j.endedAt === null ? null : <Text color={MARK_COLOR[j.status]}>{`${MARK[j.status]} `}</Text>}
+        {j.title}
+        {facts ? <Text color={j.status === 'fail' ? RED : undefined} dimColor={j.status !== 'fail'}>{` · ${facts}`}</Text> : null}
+      </Text>
+    )
+    return pair(j.id, j.endedAt === null ? marked(`job:${j.id}`, color, text) : text, clock((j.endedAt ?? v.now) - j.startedAt))
+  }
+  const owners = [...new Set(jobs.map(j => j.owner ?? null))].sort((a, b) => Number(a !== null) - Number(b !== null))
+  const jobGroups = owners.flatMap(o => {
+    const w = o === null ? undefined : v.workers.find(x => x.id === o)
+    const color = w ? workerColor(w) : BLUE
+    return [
+      // Claude's own need no name while no agent has any.
+      owners.length === 1 && o === null ? null : <Text key={`owner:${o}`} size="footnote" color={w ? color : undefined} dimColor={!w} bold={w !== undefined} wrap="truncate">{w?.name ?? (o === null ? 'Claude' : 'An agent')}</Text>,
+      ...jobs.filter(j => (j.owner ?? null) === o).sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null)).map(j => jobRow(j, color)),
+    ]
+  })
+  const jobsUnsaid = jobsOver.filter(j => j.status === 'unknown').length
+  const jobsRunning = jobs.filter(j => j.endedAt === null).length
+  const jobsCard = jobs.length + jobsOver.length === 0 ? null : card('jobs', 'Background', [jobsRunning > 0 ? `${jobsRunning} running` : null, jobsOver.length > 0 ? `${jobsOver.length} done` : null].filter(Boolean).join(' · ') || null, [
+    ...jobGroups,
+    jobsOver.length > 0 ? (
+      <Button key="jobs-done" plain label={isJobsOpen ? 'Hide finished commands' : 'Show finished commands'} onPress={() => void toggle('jobs-done', !isJobsOpen)}>
+        <Text size="footnote" dimColor wrap="truncate">{`${isJobsOpen ? '▾' : '▸'} Done · ${jobsOver.length}${jobsUnsaid > 0 ? ` · ${jobsUnsaid} without a result` : ''}`}</Text>
+      </Button>
+    ) : null,
+    ...(isJobsOpen ? jobsOver.slice(0, JOBS_SHOWN).map(j => jobRow(j, BLUE)) : []),
+    isJobsOpen && jobsOver.length > JOBS_SHOWN ? <Text key="jobs-more" size="footnote" dimColor>{`${jobsOver.length - JOBS_SHOWN} earlier`}</Text> : null,
+  ])
+
   type Past = { key: string; title: string; kind: string; status: Outcome; startedAt: number; endedAt: number }
   const past: Past[] = [
     ...v.plans.flatMap(p => (p.endedAt === null || p === plan ? [] : [{ key: `p${p.startedAt}`, title: p.title ?? p.steps.at(-1)?.name ?? 'List', kind: `${doneCount(p)}/${p.steps.length} tasks`, status: (p.isCanceled ? 'cancel' : 'ok') as Outcome, startedAt: p.startedAt, endedAt: p.endedAt }])),
-    ...allJobs.flatMap(j => (j.endedAt === null || isShown(j) ? [] : [{ key: j.id, title: j.title, kind: j.note ?? JOB[j.kind], status: j.status, startedAt: j.startedAt, endedAt: j.endedAt }])),
+    ...allJobs.flatMap(j => (j.endedAt === null || j.endedAt >= since ? [] : [{ key: j.id, title: j.title, kind: j.note ?? JOB[j.kind], status: j.status, startedAt: j.startedAt, endedAt: j.endedAt }])),
   ].sort(byEnd)
 
   const t = v.turn
@@ -463,19 +523,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
       {files ? card('files', 'Files', files.count, files.body) : null}
       {v.tests ? testsCard(v.tests) : null}
       {agentsCard}
-      {jobs.length > 0
-        ? card('jobs', 'Background', `${jobs.filter(j => j.endedAt === null).length} running`, jobs.map(j =>
-            pair(
-              j.id,
-              <Text wrap="truncate">
-                <Text color={j.status === 'fail' ? RED : j.status === 'unknown' ? undefined : BLUE}>{`${MARK[j.status]} `}</Text>
-                {j.title}
-                <Text dimColor>{` · ${j.note ?? JOB[j.kind]}`}</Text>
-              </Text>,
-              clock((j.endedAt ?? v.now) - j.startedAt),
-            ),
-          ))
-        : null}
+      {jobsCard}
       {t
         ? card('turn', isWorking ? 'This turn' : t.isAborted ? 'Last turn, interrupted' : 'Last turn', clock((t.endedAt ?? v.now) - t.startedAt), (
             <Text dimColor wrap="wrap">

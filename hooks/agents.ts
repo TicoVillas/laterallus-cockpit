@@ -90,3 +90,26 @@ export function iconSvg(kind: keyof typeof PIXELS, color: string): string {
     .join('')
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_W}" height="${ICON_H}" viewBox="0 0 16 8" shape-rendering="crispEdges">${rects}</svg>`
 }
+
+// The task Claude is on: a small crab that types. Two frames in the drawing's own style, so
+// that the pane does not redraw for them; still where the system asks for less motion.
+const WORKER_BODY = ['.CCCCCCCC.', '.CECCCCEC.', 'CCCCCCCCCC', '.CCCCCCCC.', '.CCCCCCCC.']
+const LEGS = [[1, 3, 6, 8], [2, 4, 5, 7]] as const
+export const WORKER_W = 20
+export const WORKER_H = 14
+
+export function workingSvg(color: string): string {
+  const px = (x: number, y: number, fill: string) => `<rect x="${x}" y="${y}" width="1" height="1" fill="${fill}"/>`
+  const body = WORKER_BODY.flatMap((row, y) => [...row].flatMap((ch, x) => (ch === '.' ? [] : [px(x, y + 1, ch === 'E' ? '#262624' : color)]))).join('')
+  // With the body up, the legs reach it.
+  const legs = LEGS.map((xs, i) => `<g class="l${i}">${xs.map(x => (i === 1 ? px(x, 5, color) : '') + px(x, 6, color)).join('')}</g>`).join('')
+  const style = '@keyframes b{50%{transform:translateY(-1px)}}@keyframes s{50%{opacity:0}}@keyframes h{50%{opacity:1}}.b{animation:b .6s steps(1) infinite}.l0{animation:s .6s steps(1) infinite}.l1{opacity:0;animation:h .6s steps(1) infinite}@media (prefers-reduced-motion:reduce){g{animation:none!important}}'
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WORKER_W}" height="${WORKER_H}" viewBox="0 0 10 7" shape-rendering="crispEdges"><style>${style}</style><g class="b">${body}</g>${legs}</svg>`
+}
+
+// Background work under way: a ring that turns.
+export const SPIN = 12
+export function spinSvg(color: string): string {
+  const style = '@keyframes t{to{transform:rotate(360deg)}}.t{transform-origin:6px 6px;animation:t 1.2s steps(12) infinite}@media (prefers-reduced-motion:reduce){.t{animation:none}}'
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SPIN}" height="${SPIN}" viewBox="0 0 12 12"><style>${style}</style><circle cx="6" cy="6" r="4.5" fill="none" stroke="rgba(128,128,128,0.35)" stroke-width="2"/><path class="t" d="M6 1.5A4.5 4.5 0 0 1 10.5 6" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`
+}
