@@ -13,9 +13,9 @@ const T0 = Date.UTC(2026, 11, 22, 12, 0, 0)
 const H = 3_600_000
 const pane = (placement: 'dock' | 'widget') =>
   ({
-    plugin: 'laterallus-progress',
+    plugin: 'laterallus-cockpit',
     component: 'Pane',
-    requestId: 'laterallus-progress',
+    requestId: 'laterallus-cockpit',
     props: { title: 'Laterallus Cockpit', isFocused: false, bodyColumns: 48, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} },
   }) as const
 
@@ -433,6 +433,14 @@ test('the demo plays and gives the real session back', async ($, on) => {
   await time.advance(30_000)
   expect(await ui.find({ type: 'Text', text: /Demo · / })).toBeFalsy()
   await ui.unmount()
+  // Held, it stands still past its end, until stopped.
+  await $.command.run({ command: 'cockpit', args: 'demo 38' } as never)
+  const held = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  await time.advance(90_000)
+  expect(await held.find({ type: 'Text', text: /^7 failed · 57 passed$/ })).toBeTruthy()
+  await $.command.run({ command: 'cockpit', args: 'stop' } as never)
+  expect(await held.find({ type: 'Text', text: /Demo · / })).toBeFalsy()
+  await held.unmount()
   const last = demoView(70_000, T0)
   expect(last.plans[0]!.steps.every(s => s.status === 'completed')).toBe(true)
 })
@@ -480,7 +488,7 @@ for (const kind of ['desktop', 'terminal', 'question'] as const) {
     await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'One', status: 'completed' }, { content: 'Two', status: 'in_progress' }] } as never)
     await $.agent.spawn({ tool_use_id: 'x', prompt: 'p', description: 'Map hooks', subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm' } as never)
     const ui = await $.ui.mount({
-      plugin: 'laterallus-progress',
+      plugin: 'laterallus-cockpit',
       component: 'AbovePrompt',
       props: { hasSurvey: kind === 'question', isWorking: true, maxRows: 12, bodyColumns: 90, scroll: { offset: 0, bodyRows: 11 }, view: {} },
       surface: kind === 'terminal' ? 'terminal' : 'desktop',

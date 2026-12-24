@@ -14,30 +14,31 @@ import { committedSince, measureDirs, openFile, readFiles, repoOf, writtenSince 
 import type { FilesAct } from './files-view'
 import { OUTPUT_MAX, parseTests, testCommand } from './test-results'
 
-const PANE = 'laterallus-progress'
+const PANE = 'laterallus-cockpit'
 const TITLE = 'Laterallus Cockpit'
 
-const now = atom({ plugin: 'laterallus-progress', key: 'now' } as const, 0)
-const mainTokens = atom({ plugin: 'laterallus-progress', key: 'mainTokens' } as const, 0)
-const roundFrom = atom({ plugin: 'laterallus-progress', key: 'roundFrom' } as const, 0)
-const live = atom({ plugin: 'laterallus-progress', key: 'live' } as const, { model: null, effort: null, action: null }, { shape: 'live-1' })
-const turn = atom({ plugin: 'laterallus-progress', key: 'turn' } as const, null, { shape: 'turn-1' })
-const usage = atom({ plugin: 'laterallus-progress', key: 'usage' } as const, null, { shape: 'usage-1' })
-const plans = atom({ plugin: 'laterallus-progress', key: 'plans' } as const, [], { shape: 'plans-2' })
-const workers = atom({ plugin: 'laterallus-progress', key: 'workers' } as const, [], { shape: 'workers-4' })
-const jobs = atom({ plugin: 'laterallus-progress', key: 'jobs' } as const, [], { shape: 'jobs-1' })
-const waits = atom({ plugin: 'laterallus-progress', key: 'waits' } as const, [], { shape: 'waits-1' })
-const trail = atom({ plugin: 'laterallus-progress', key: 'trail' } as const, [], { shape: 'trail-1' })
-const folds = atom({ plugin: 'laterallus-progress', key: 'folds' } as const, {})
-const doneView = atom({ plugin: 'laterallus-progress', key: 'doneView' } as const, { round: 0, from: null, isOpen: false }, { shape: 'done-view-1' })
-const tests = atom({ plugin: 'laterallus-progress', key: 'tests' } as const, null, { shape: 'tests-1' })
-const testsView = atom({ plugin: 'laterallus-progress', key: 'testsView' } as const, { run: '', from: null, open: null }, { shape: 'tests-view-1' })
-const demoFrom = atom({ plugin: 'laterallus-progress', key: 'demoFrom' } as const, null)
-const files = atom({ plugin: 'laterallus-progress', key: 'files' } as const, null, { shape: 'files-1' })
-const filesView = atom({ plugin: 'laterallus-progress', key: 'filesView' } as const, FIRST_VIEW, { shape: 'files-view-2' })
-const dirSizes = atom({ plugin: 'laterallus-progress', key: 'dirSizes' } as const, {})
-const heat = atom({ plugin: 'laterallus-progress', key: 'heat' } as const, [], { shape: 'heat-2' })
-const touched = atom({ plugin: 'laterallus-progress', key: 'touched' } as const, [])
+const now = atom({ plugin: 'laterallus-cockpit', key: 'now' } as const, 0)
+const mainTokens = atom({ plugin: 'laterallus-cockpit', key: 'mainTokens' } as const, 0)
+const roundFrom = atom({ plugin: 'laterallus-cockpit', key: 'roundFrom' } as const, 0)
+const live = atom({ plugin: 'laterallus-cockpit', key: 'live' } as const, { model: null, effort: null, action: null }, { shape: 'live-1' })
+const turn = atom({ plugin: 'laterallus-cockpit', key: 'turn' } as const, null, { shape: 'turn-1' })
+const usage = atom({ plugin: 'laterallus-cockpit', key: 'usage' } as const, null, { shape: 'usage-1' })
+const plans = atom({ plugin: 'laterallus-cockpit', key: 'plans' } as const, [], { shape: 'plans-2' })
+const workers = atom({ plugin: 'laterallus-cockpit', key: 'workers' } as const, [], { shape: 'workers-4' })
+const jobs = atom({ plugin: 'laterallus-cockpit', key: 'jobs' } as const, [], { shape: 'jobs-1' })
+const waits = atom({ plugin: 'laterallus-cockpit', key: 'waits' } as const, [], { shape: 'waits-1' })
+const trail = atom({ plugin: 'laterallus-cockpit', key: 'trail' } as const, [], { shape: 'trail-1' })
+const folds = atom({ plugin: 'laterallus-cockpit', key: 'folds' } as const, {})
+const doneView = atom({ plugin: 'laterallus-cockpit', key: 'doneView' } as const, { round: 0, from: null, isOpen: false }, { shape: 'done-view-1' })
+const tests = atom({ plugin: 'laterallus-cockpit', key: 'tests' } as const, null, { shape: 'tests-1' })
+const testsView = atom({ plugin: 'laterallus-cockpit', key: 'testsView' } as const, { run: '', from: null, open: null }, { shape: 'tests-view-1' })
+const demoFrom = atom({ plugin: 'laterallus-cockpit', key: 'demoFrom' } as const, null)
+const demoHold = atom({ plugin: 'laterallus-cockpit', key: 'demoHold' } as const, null)
+const files = atom({ plugin: 'laterallus-cockpit', key: 'files' } as const, null, { shape: 'files-1' })
+const filesView = atom({ plugin: 'laterallus-cockpit', key: 'filesView' } as const, FIRST_VIEW, { shape: 'files-view-2' })
+const dirSizes = atom({ plugin: 'laterallus-cockpit', key: 'dirSizes' } as const, {})
+const heat = atom({ plugin: 'laterallus-cockpit', key: 'heat' } as const, [], { shape: 'heat-2' })
+const touched = atom({ plugin: 'laterallus-cockpit', key: 'touched' } as const, [])
 
 // Keeps those running and the last 100 that ended.
 function capped<T extends { endedAt: number | null }>(list: T[]): T[] {
@@ -115,7 +116,7 @@ async function tick($: EngineInterface): Promise<void> {
     if (!busy && ticks % 60 !== 0) return
     const t = await stamp($)
     const demo = await read($, demoFrom)
-    if (demo !== null && t - demo > DEMO_MS) await update($, demoFrom, () => null)
+    if (demo !== null && (await read($, demoHold)) === null && t - demo > DEMO_MS) await update($, demoFrom, () => null)
     if (busy && ticks % 3 === 0) await followCodex($, t)
     if (busy && ticks % 5 === 0) await followJobs($, t)
   } finally {
@@ -328,7 +329,7 @@ async function viewOf($: EngineInterface, hasCost: boolean): Promise<View> {
   const at = await read($, now)
   const demo = await read($, demoFrom)
   const shared = { folds: await read($, folds), doneView: await read($, doneView), testsView: await read($, testsView), hasCost }
-  if (demo !== null) return { ...demoView(Math.max(0, at - demo), at), ...shared }
+  if (demo !== null) return { ...demoView((await read($, demoHold)) ?? Math.max(0, at - demo), at), ...shared }
   const f = await read($, files)
   return {
     ...shared,
@@ -355,7 +356,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     try {
-      await $.command.register({ name: 'cockpit', description: 'Open Laterallus Cockpit; `demo` plays every state with sample data', argumentHint: '[demo | stop]', immediate: true })
+      await $.command.register({ name: 'cockpit', description: 'Open Laterallus Cockpit; `demo` plays every state with sample data, `demo 38` holds it at second 38', argumentHint: '[demo [second] | stop]', immediate: true })
       await stamp($)
       const u = await $.session.usage()
       await update($, usage, () => toUsage(u))
@@ -385,12 +386,15 @@ export const register: Register = (on, options) => {
       await update($, demoFrom, () => null)
       return { text: 'Demo ended; the cockpit is back to your session.' }
     }
-    if (word === 'demo') {
+    const demo = /^demo(?:\s+(\d{1,2}))?$/.exec(word)
+    const hold = demo?.[1] ? Math.min(Number(demo[1]) * 1_000, DEMO_MS) : null
+    if (demo) {
       const t = await stamp($)
+      await update($, demoHold, () => hold)
       await update($, demoFrom, () => t)
     }
     const opened = await $.ui.open({ id: PANE, title: TITLE })
-    if (word === 'demo' && opened.isPlaced) return { text: `Playing a ${DEMO_MS / 1000}-second demo with sample data. /cockpit stop ends it early.` }
+    if (demo && opened.isPlaced) return { text: hold !== null ? `Demo held at ${hold / 1000}s, with sample data. /cockpit stop ends it.` : `Playing a ${DEMO_MS / 1000}-second demo with sample data. /cockpit stop ends it early.` }
     return { text: opened.isPlaced ? `${TITLE} opened.` : `${TITLE} did not open: ${opened.reason}` }
   })
 

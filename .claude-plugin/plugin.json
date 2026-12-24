@@ -1,10 +1,26 @@
 {
-  "name": "laterallus-progress",
-  "version": "1.5.0",
+  "name": "laterallus-cockpit",
+  "version": "2.0.0",
   "description": "Live cockpit for your session: usage, tasks, files, tests, agents, Codex and background work in a side panel, with a summary band above the prompt.",
   "author": {
-    "name": "Tiago Villas"
+    "name": "Tiago Villas",
+    "url": "https://github.com/TicoVillas"
   },
+  "homepage": "https://github.com/TicoVillas/laterallus-cockpit",
+  "repository": "https://github.com/TicoVillas/laterallus-cockpit",
+  "license": "MIT",
+  "keywords": [
+    "claude-code-mods",
+    "claude-code",
+    "cockpit",
+    "dashboard",
+    "agents",
+    "subagents",
+    "tasks",
+    "usage",
+    "file-tree",
+    "tests"
+  ],
   "types": "./types/index.d.ts",
   "userConfig": {
     "showCost": {

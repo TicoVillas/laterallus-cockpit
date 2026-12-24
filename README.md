@@ -1,66 +1,115 @@
-# laterallus-progress
+<p align="center">
+  <img src="docs/images/banner.png" alt="Laterallus Cockpit: see what Claude Code is doing, while it does it" width="860">
+</p>
 
-A Claude Code mod that shows what your session is doing: a side panel next to the chat, **Laterallus Cockpit**, and a summary band above the prompt. `/cockpit` reopens the panel, `/cockpit demo` plays every state with sample data, and `/cockpit stop` ends the demo. [TESTING.md](TESTING.md) walks through a full check.
+<p align="center">
+  <a href="https://github.com/TicoVillas/laterallus-cockpit/actions/workflows/check.yml"><img src="https://github.com/TicoVillas/laterallus-cockpit/actions/workflows/check.yml/badge.svg" alt="Checks"></a>
+  <a href="https://github.com/TicoVillas/laterallus-cockpit/releases/latest"><img src="https://img.shields.io/github/v/release/TicoVillas/laterallus-cockpit?color=D77757" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4FA866" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Claude%20Code-2.1.337%2B-8B6FE0" alt="Claude Code 2.1.337 or later">
+</p>
+
+<p align="center"><b>English</b> · <a href="README.pt-BR.md">Português</a></p>
+
+**Laterallus Cockpit** is a [Claude Code](https://code.claude.com) mod: a live panel beside the chat, and a slim band above the prompt. One look tells you which task Claude is on, which agents are working, which files are changing, whether the tests pass and how much of your limits is left.
+
+<p align="center"><img src="docs/images/panel.png" alt="The cockpit: folder, usage, tasks and files on the left; tests, agents and finished agents on the right; the band below" width="860"></p>
+
+<p align="center"><sub>The panel, split in two columns to fit here, and the band. All images show the built-in demo.</sub></p>
+
+## Why
+
+A long request goes quiet. Claude splits it across agents, runs commands in the background and edits files in several folders, and what you see is a transcript scrolling by. To find out how it is going, you scroll, or you ask and spend a turn.
+
+The cockpit keeps the answer in one place. It only watches: it blocks nothing, calls no model and uses no network.
 
 ## Install
 
-In a Claude Code session:
-
-```
-/plugin install laterallus-progress --marketplace TicoVillas/laterallus-progress
-```
-
-Or from a shell:
+You need Claude Code **2.1.337** or later (`claude --version`). In your shell:
 
 ```bash
-claude plugin install laterallus-progress --marketplace TicoVillas/laterallus-progress
+claude plugin install laterallus-cockpit --marketplace TicoVillas/laterallus-cockpit
 ```
 
-It works in the desktop app (Code tab) and in the terminal.
+Restart Claude Code and the panel opens by itself, in the desktop app (Code tab) and in the terminal. To see every state without spending a token, run:
 
-## Upgrading from 0.5
+```
+/cockpit demo
+```
 
-The Timeline pane and `/timeline` are gone. The cockpit panel (`/cockpit`) replaces them: this round's agents are in Agents, and earlier work is in Task history and Agent history.
+## What you see
 
-## The panel
+### Agents
 
-- **Folder:** the session's folder and branch, with its changes and what is ahead or behind. The buttons go up a folder and back, show hidden files, switch between size and age, expand or collapse all, light active files, and refresh.
-- **Header:** working, waiting for you or idle, with the model, its effort and the current action.
-- **Usage:** context and the 5-hour and 7-day limits. The mark on a ring is where even use would be by now; ⚠ means the limit runs out before it resets, at the window's average rate.
-- **Tasks:** always in sight. The last list stays until another replaces it, with the time each task took and the agents working under it. With no list, it shows the latest actions.
-- **Files:** the project's tree with git marks, lines changed and sizes. It shows 15 rows, and more on demand. A press opens a folder; two presses open a file in its default app. It follows Claude and its agents: the folders above a file they touch open, the rows move to it and a light runs across its name, purple when read, orange when written, green when committed. About 10 seconds after the last touch, the folders the mod opened close again; yours stay as you left them. The buttons at the top go up a folder, come back, show or hide hidden files, switch sizes and ages, show only the files touched this session, fold the tree, stop following and refresh. The choices for hidden files, sizes and following are kept for your next sessions.
-- **Tests:** shows up once a command runs tests: how many failed and passed in the latest run, and the failures by name, 5 at a time. A press on one shows its error. It reads the output of vitest, jest, pytest, cargo, go, bun, deno and `claude plugin test`, alone or behind a package script, in the foreground or the background, by Claude or an agent. A run whose output has no summary, as when a filter cuts it, does not show, and tests started by a script of your own are not recognized.
-- **Agents:** this round's agents and Codex runs. Every one at work shows, in fewer lines each when there are more than 6. The finished ones fill the places left up to 6, at most 4 at a time; the arrows go through the rest. With 6 or more at work only their count shows, and a press lists them. A round starts with each request of yours.
-- **Background:** commands, monitors and workflows.
-- **Task history:** past lists and finished background commands.
-- **Agent history:** agents and Codex runs from earlier rounds.
+Every agent at work, with what it is doing, its model, its tokens and a progress bar. The finished ones fill the places left, so ten agents never bury the ones still running. Codex runs show up too.
 
-**Marks:** `●` running, `✓` worked, `✗` failed, `–` stopped, `?` ended without reporting a result.
+<p align="center"><img src="docs/images/agents.png" alt="Eleven agents at work, each with its bar; one is marked as giving no signal" width="475"></p>
 
-**Agent bars** fill from left to right. An agent that keeps its own task list shows its exact progress. For the others it is an estimate, based on how long earlier agents of that kind took in this session; only a finished agent fills the bar.
+### Files
 
-## The band
+Your project's tree, following Claude: folders open on their own up to the file in use, and its name lights up, purple when read, orange when written, green when committed. With git marks, lines changed and sizes.
 
-The current task, with its progress bar, and, under a thin rule, one line with what the session has used: the tokens spent by Claude, by its agents and by Codex, then how much of the 5-hour and 7-day limits is gone. Tokens are new input, cache writes and output, not cache reads. A limit changes color as it fills, and ⚠ means it runs out before it resets. Agents have their rows in the panel.
+<p align="center"><img src="docs/images/files.png" alt="The project tree with git marks; the file Claude is reading is lit in purple" width="475"></p>
 
-## Options
+### Tests
 
-`showCost` (off): shows Claude Code's dollar estimate.
+The latest test run, whoever started it: how many failed and passed, and each failure by name. Press one to read its error. Works with vitest, jest, pytest, cargo, go, bun, deno and `claude plugin test`.
 
-## What it accesses
+<p align="center"><img src="docs/images/tests.png" alt="Seven failed tests listed by name, one open with its error" width="475"></p>
 
-It only watches: it changes and blocks no tool, uses no network and calls no model. For the Files card it lists the folders in sight, runs read-only git commands, checks when changed files were last written, and measures folders with `du`; it never reads a file's contents, and opens one only when you press it twice. For the Tests card it reads what a test command printed, from the file Claude Code saved when it ran in the background or was cut short, and keeps the errors only for the session. It runs `ls` and `grep` to read the Codex plugin's records and, on Linux, `/proc` to learn whether a background command ended. Of a command it shows the description or the program's name, never the arguments.
+### The band
+
+The current task with its progress, then what the session has used: tokens by Claude, by its agents and by Codex, and your 5-hour and 7-day limits.
+
+<p align="center"><img src="docs/images/band.png" alt="The current task, a thin line, and the tokens and limits" width="840"></p>
+
+**And also:** the task list with the time each step took, context and limits as rings that warn when you will run out before the reset, background commands, permission requests waiting for you, and the history of the session. The [guide](docs/guide.md) covers it all.
+
+## Privacy
+
+Nothing leaves your computer. The mod uses no network, calls no model and changes no tool call. It shows a command's description or program name, never its arguments, and it does not read your files' contents. A failing test's error shows as the runner printed it. The [guide](docs/guide.md#what-it-accesses) lists everything it does read.
 
 ## Known limits
 
-- On a Team or Enterprise account, notices that land mid-turn do not reach mods you installed. A command that ends that way shows `?` until its result arrives; a workflow may look active until it is stopped or the conversation is cleared.
-- The `/proc` check works on Linux only.
-- The Files card sees changes made outside Claude within about 10 seconds. Folder sizes are measured once, until you refresh, and never for your home folder or above. After a shell command, the files lit are those git lists as changed and that were written since it began, so one you save meanwhile lights up too; files a command only reads, or that git ignores, do not. With over 300 changed files, or outside git, commands light nothing.
-- When Claude itself writes twice in a row in another git repository, the tree goes there; the home button brings it back.
-- The names are lit but still in the terminal, with more than four at once, when the window is in the background, and when you ask for less motion.
-- What ran before the mod loaded is not counted.
-- Like any mod that watches tools, it keeps web searches from moving to the background.
+- In the terminal, bars and rings become text and file names do not animate.
+- Tests started by a script of your own are not recognized.
+- Progress bars of agents without a task list are estimates.
+
+The full list is in the [guide](docs/guide.md#known-limits).
+
+## Update and uninstall
+
+```bash
+claude plugin marketplace update laterallus-cockpit
+```
+
+```bash
+claude plugin update laterallus-cockpit@laterallus-cockpit
+```
+
+```bash
+claude plugin uninstall laterallus-cockpit@laterallus-cockpit
+```
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome, in English or Portuguese. [Open an issue](https://github.com/TicoVillas/laterallus-cockpit/issues/new/choose) or start with [CONTRIBUTING.md](CONTRIBUTING.md): there is no build step, and the tests run in seconds without a login.
 
 ## Credits
 
-The Files card adapts [claude-code-filetree](https://github.com/data-goblin/claude-code-filetree) by Kurt Buhler, under the MIT license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+This project stands on the work of others:
+
+| Project | What it gave | License |
+| --- | --- | --- |
+| [claude-code-filetree](https://github.com/data-goblin/claude-code-filetree) by Kurt Buhler | The base of the Files card | MIT |
+| [redgreen](https://github.com/hellosverre/redgreen) by hellosverre | The base of the reading of test output | MIT |
+| [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) | File icons | MIT |
+| [Lucide](https://lucide.dev) | Toolbar icons | ISC, part MIT |
+
+Their full licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+[MIT](LICENSE) © Tiago Villas.
+
+This is an independent community project, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.
