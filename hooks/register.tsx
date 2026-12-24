@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionCost, SessionContextUsage, SessionRateLimit, Timer } from 'claude-code'
 
-import type { FilesView, Heat, Job, Outcome, Usage, Worker } from '../types'
-import { probeOpenOutputs, readCodexJobs } from './probes'
+import type { FilesView, Heat, Job, Outcome, Runner, Usage, Worker } from '../types'
+import { probeOpenOutputs, readCodexJobs, readTail } from './probes'
 import { applyPlan, codexKind, parseNotice, toolText } from './core'
 import type { Notice } from './core'
 import { COLORS, pickName } from './agents'
@@ -12,6 +12,7 @@ import type { View } from './draw'
 import { claim, dirname, FIRST_VIEW, HEAT_MS, inside, isCommit, reveal, ROWS, ROWS_MAX, settle } from './files'
 import { committedSince, measureDirs, openFile, readFiles, repoOf, writtenSince } from './files-io'
 import type { FilesAct } from './files-view'
+import { OUTPUT_MAX, parseTests, testCommand } from './test-results'
 
 const PANE = 'laterallus-progress'
 const TITLE = 'Laterallus Cockpit'
@@ -29,6 +30,8 @@ const waits = atom({ plugin: 'laterallus-progress', key: 'waits' } as const, [],
 const trail = atom({ plugin: 'laterallus-progress', key: 'trail' } as const, [], { shape: 'trail-1' })
 const folds = atom({ plugin: 'laterallus-progress', key: 'folds' } as const, {})
 const doneView = atom({ plugin: 'laterallus-progress', key: 'doneView' } as const, { round: 0, from: null, isOpen: false }, { shape: 'done-view-1' })
+const tests = atom({ plugin: 'laterallus-progress', key: 'tests' } as const, null, { shape: 'tests-1' })
+const testsView = atom({ plugin: 'laterallus-progress', key: 'testsView' } as const, { run: '', from: null, open: null }, { shape: 'tests-view-1' })
 const demoFrom = atom({ plugin: 'laterallus-progress', key: 'demoFrom' } as const, null)
 const files = atom({ plugin: 'laterallus-progress', key: 'files' } as const, null, { shape: 'files-1' })
 const filesView = atom({ plugin: 'laterallus-progress', key: 'filesView' } as const, FIRST_VIEW, { shape: 'files-view-2' })
@@ -64,13 +67,28 @@ async function stamp($: EngineInterface): Promise<number> {
 }
 
 async function endJob($: EngineInterface, n: Notice, t: number): Promise<void> {
-  if (!(await read($, jobs)).some(j => j.id === n.id)) return
+  const job = (await read($, jobs)).find(j => j.id === n.id)
+  if (!job) return
+  if (job.tests !== undefined && job.endedAt === null && job.output && n.status !== 'cancel') void noteTests($, job.id, job.tests, await readTail($, job.output, OUTPUT_MAX).catch(() => ''), t).catch(() => {})
   // A reported result corrects what the probe only knew had ended, never the reverse.
   await update($, jobs, list => list.map(j => (j.id === n.id && (j.endedAt === null || j.status === 'unknown') ? { ...j, endedAt: j.endedAt ?? t, status: n.status, note: n.note } : j)))
   // A Codex run ends with the task that carries it, unless its own record says so first.
   if (!(await read($, workers)).some(w => w.taskId === n.id && w.endedAt === null)) return
   await followCodex($, t)
   await update($, workers, list => list.map(w => (w.taskId === n.id && w.endedAt === null ? { ...w, endedAt: t, status: n.status, action: null } : w)))
+}
+
+// The Tests card keeps the latest run, whoever ran it.
+async function noteTests($: EngineInterface, id: string, hint: Runner | null, output: string, t: number): Promise<void> {
+  const run = parseTests(output, hint)
+  if (run) await update($, tests, () => ({ ...run, id, at: t }))
+}
+
+// What a command printed: the whole of it is on disk where Claude's copy was cut short.
+async function outputOf($: EngineInterface, res: { text?: string }, out: Record<string, unknown>): Promise<string> {
+  const path = out.persistedOutputPath
+  const whole = typeof path === 'string' ? await readTail($, path, OUTPUT_MAX).catch(() => null) : null
+  return whole ?? (typeof res.text === 'string' && res.text ? res.text : [out.stdout, out.stderr].filter(x => typeof x === 'string').join('\n'))
 }
 
 // The clock: every second while something runs; idle, once a minute, for the countdowns
@@ -309,7 +327,7 @@ async function actOnFiles($: EngineInterface, a: FilesAct): Promise<void> {
 async function viewOf($: EngineInterface, hasCost: boolean): Promise<View> {
   const at = await read($, now)
   const demo = await read($, demoFrom)
-  const shared = { folds: await read($, folds), doneView: await read($, doneView), hasCost }
+  const shared = { folds: await read($, folds), doneView: await read($, doneView), testsView: await read($, testsView), hasCost }
   if (demo !== null) return { ...demoView(Math.max(0, at - demo), at), ...shared }
   const f = await read($, files)
   return {
@@ -325,6 +343,7 @@ async function viewOf($: EngineInterface, hasCost: boolean): Promise<View> {
     jobs: await read($, jobs),
     waits: await read($, waits),
     trail: await read($, trail),
+    tests: await read($, tests),
     roundFrom: await read($, roundFrom),
     files: f ? { files: f, view: await read($, filesView), sizes: await read($, dirSizes), heat: await read($, heat), touched: await read($, touched) } : null,
   }
@@ -355,6 +374,7 @@ export const register: Register = (on, options) => {
   on('session.end', { reason: 'clear' }, async ($, e, next) => {
     await update($, touched, () => []).catch(() => {})
     await update($, heat, () => []).catch(() => {})
+    await update($, tests, () => null).catch(() => {})
     await update($, filesView, v => settle(v, Infinity)).catch(() => {})
     return next(e)
   })
@@ -623,8 +643,15 @@ export const register: Register = (on, options) => {
         const title = kind === 'workflow' ? (str(out.workflowName) ?? 'Workflow') : toolText(e.tool === 'Monitor' ? 'Bash' : e.tool, args)
         const output = kind === 'shell' ? str(out.backgroundOutputPath) : null
         const deadline = kind === 'monitor' && ms > 0 && !out.persistent ? t + ms : null
-        const job: Job = { id: task, kind, title, startedAt: t, endedAt: null, status: 'running', note: null, output, deadline }
+        const runner = kind === 'shell' ? testCommand(String(args.command ?? '')) : undefined
+        const job: Job = { id: task, kind, title, startedAt: t, endedAt: null, status: 'running', note: null, output, deadline, ...(runner === undefined ? {} : { tests: runner }) }
         await update($, jobs, list => capped([...list.filter(j => j.id !== task), job]))
+      }
+      // One that fails its tests ends in an error, with its output all the same.
+      if (/^(Bash|PowerShell)$/.test(e.tool) && !task && res.deny === undefined) {
+        const runner = testCommand(String(args.command ?? ''))
+        const raw = (res.result && typeof res.result === 'object' ? res.result : {}) as Record<string, unknown>
+        if (runner !== undefined) await noteTests($, id, runner, await outputOf($, res as { text?: string }, raw), t)
       }
       if (isOk && e.tool === 'TaskStop') {
         const stopped = str(args.task_id) ?? str(args.shell_id)
@@ -657,7 +684,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const toggle = (key: string, isFolded: boolean) => update($, folds, f => ({ ...f, [key]: isFolded }))
-    return draw($.ui.resolve(e) as never, e.surface, e.props.placement === 'widget', await viewOf($, hasCost), toggle, a => actOnFiles($, a).catch(() => {}), d => update($, doneView, () => d))
+    return draw($.ui.resolve(e) as never, e.surface, e.props.placement === 'widget', await viewOf($, hasCost), toggle, a => actOnFiles($, a).catch(() => {}), d => update($, doneView, () => d), t => update($, testsView, () => t))
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

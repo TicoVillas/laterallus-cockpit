@@ -42,7 +42,28 @@ export type Job = {
   // Only a shell's: while it runs, some process holds this file open.
   output: string | null
   deadline: number | null
+  // Only a command that runs tests: the runner it names, or null where its output tells.
+  tests?: Runner | null
 }
+
+export type Runner = 'vitest' | 'jest' | 'pytest' | 'cargo' | 'go' | 'bun' | 'deno' | 'claude'
+// `detail` is what the runner printed about it, where that says more than the message.
+export type Failure = { name: string; file: string | null; message: string; detail: string[] }
+export type TestRun = {
+  id: string
+  at: number
+  runner: Runner
+  passed: number
+  failed: number
+  skipped: number
+  ms: number | null
+  // go without -v counts packages.
+  unit: 'tests' | 'packages'
+  // The first 100.
+  failures: Failure[]
+}
+// The failures in sight, from the one with that number, and the one open. It holds for one run.
+export type TestsView = { run: string; from: string | null; open: string | null }
 
 export type Turn = {
   startedAt: number
@@ -139,6 +160,9 @@ declare module 'claude-code' {
       // The cards the person folded or unfolded; the others follow the default.
       folds: Record<string, boolean>
       doneView: Shaped<DoneView>
+      // The latest run of tests, and what the person opened in it.
+      tests: Shaped<TestRun | null>
+      testsView: Shaped<TestsView>
       demoFrom: number | null
       files: Shaped<Files | null>
       filesView: Shaped<FilesView>

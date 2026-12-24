@@ -6,6 +6,8 @@ import { demoView } from './demo'
 import type { FileNode, Worker } from '../types'
 import { changedPaths, claim, FIRST_VIEW, isCommit, litRows, openDirs, parseLines, parseStatus, reveal, rowsOf, settle, sizeText, windowOf } from './files'
 import { materialOf } from './file-icons'
+import * as outputs from './test-outputs'
+import { parseTests, testCommand } from './test-results'
 
 const T0 = Date.UTC(2026, 11, 22, 12, 0, 0)
 const H = 3_600_000
@@ -180,6 +182,63 @@ describe('files', () => {
     expect(only({})).toEqual(['a', 'b.ts'])
     expect(only({ folded: ['/r/a'] })).toEqual(['a'])
     expect([sizeText(642), sizeText(4_800), sizeText(115_000_000)]).toEqual(['642 B', '4.7 KB', '110 MB'])
+  })
+})
+
+describe('test results', () => {
+  test('a command that runs tests names its runner, or none', () => {
+    const of = (c: string) => testCommand(c)
+    expect(['npx vitest run', 'uv run pytest -q', 'cargo +nightly test', 'claude plugin test .', 'go test ./...', 'bun test'].map(of)).toEqual(['vitest', 'pytest', 'cargo', 'claude', 'go', 'bun'])
+    expect(['cd app && pnpm test', 'npm run test -- --ci', 'make test'].map(of)).toEqual([null, null, null])
+    expect(['git status', 'pnpm build'].map(of)).toEqual([undefined, undefined])
+  })
+
+  test('every runner: counts, names, files and messages', () => {
+    const read = (key: keyof typeof outputs, hint: Parameters<typeof parseTests>[1] = null) => {
+      const r = parseTests(outputs[key], hint)!
+      return [r.runner, r.passed, r.failed, r.skipped, ...r.failures.map(f => `${f.file} | ${f.name} | ${f.message}`)]
+    }
+    expect(read('vitest')).toEqual(['vitest', 1, 3, 1,
+      'broken.test.ts | broken.test.ts did not load | Error: Failed to load url ./missing (resolved id: ./missing) in /home/dev/cart/vitest/broken.test.ts. Does the file exist?',
+      'cart.test.ts | cart > applies discount | AssertionError: expected 13.5 to be 14 // Object.is equality',
+      'cart.test.ts | rounds tax | AssertionError: expected 3 to be 2 // Object.is equality'])
+    expect(read('jest').slice(0, 5)).toEqual(['jest', 1, 2, 1, './cart.test.js | cart > applies discount | expect(received).toBe(expected) // Object.is equality'])
+    expect(read('cargo')).toEqual(['cargo', 1, 2, 1, 'src\\lib.rs | tests::applies_discount | assertion `left == right` failed', 'src\\lib.rs | tests::rounds_tax | rounding is off'])
+    expect(read('go')).toEqual(['go', 1, 1, 0, 'cart_test.go | TestDiscount/ten_percent | total = 13, want 14'])
+    expect(read('goVerbose').slice(2)).toEqual([1, 1, 'cart_test.go | TestDiscount/ten_percent | total = 13, want 14'])
+    expect(read('bun')).toEqual(['bun', 1, 2, 1, 'cart.test.ts | cart > applies discount | error: expect(received).toBe(expected)', 'cart.test.ts | rounds tax | error: expect(received).toBe(expected)'])
+    expect(read('deno').slice(0, 5)).toEqual(['deno', 1, 2, 1, './cart_test.ts | applies discount | AssertionError: Values are not equal.'])
+    // Alike bun, but with the error below the name.
+    expect(read('claude', 'claude')).toEqual(['claude', 31, 1, 0, 'hooks/register.test.tsx | rules > a limit that runs out before it resets warns; one that lasts shows its reset | AssertionError: expect(received).toBe()'])
+  })
+
+  test('pytest: names with spaces, errors in fixtures, whole messages, short tracebacks', () => {
+    const f = 'tests/test_cart.py'
+    const names = ['test_discount', 'test_deep', 'test_param[two words]', 'test_param[a - b]', 'TestTax > test_round', 'test_setup']
+    for (const key of ['pytest', 'pytestShort', 'pytestBare'] as const) {
+      const r = parseTests(outputs[key], 'pytest')!
+      expect([r.passed, r.failed]).toEqual([1, 6])
+      expect(r.failures.map(x => x.name)).toEqual(names)
+      expect(r.failures.every(x => x.file === f && x.message !== '')).toBe(true)
+    }
+    const whole = parseTests(outputs.pytest, 'pytest')!.failures
+    expect(whole[2]!.message).toBe("AssertionError: assert 'two words' == 'x'")
+    expect(whole[1]!.detail[0]).toContain('raise ValueError')
+    expect(whole[5]!.message).toBe('RuntimeError: no database')
+    expect(parseTests(outputs.pytestBare, 'pytest')!.failures[2]!.message).toBe("AssertionError: assert 'tw...")
+    const broken = parseTests(outputs.pytestBroken, 'pytest')!
+    expect([broken.passed, broken.failed, broken.failures[0]!.name, broken.failures[0]!.message]).toEqual([0, 1, 'tests/test_bad.py did not load', "ModuleNotFoundError: No module named 'nope'"])
+    // Several runs in one command add up; a long run writes its time twice.
+    expect(parseTests('6 failed, 216 passed in 78.20s (0:01:18)\n5 passed in 0.10s', 'pytest')).toMatchObject({ passed: 221, failed: 6, ms: 78_300 })
+  })
+
+  test('no summary is no run; colors and workspace prefixes do not matter', () => {
+    expect(parseTests('error: could not compile `cart`', 'cargo')).toBeNull()
+    expect(parseTests('', null)).toBeNull()
+    expect(parseTests(outputs.vitest.split('\n').map(l => `@app/web:test: ${l}`).join('\n'), null)?.failed).toBe(3)
+    const long = Array.from({ length: 300 }, (_, i) => `FAILED a.py::t${i} - no`).join('\n')
+    const r = parseTests(`${long}\n300 failed in 1.00s`, 'pytest')!
+    expect([r.failed, r.failures.length]).toEqual([300, 100])
   })
 })
 
@@ -578,3 +637,55 @@ for (const surface of ['desktop', 'terminal'] as const) {
     await ui.unmount()
   })
 }
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`the Tests card: absent until tests run, failures by name, green after: ${surface}`, async ($, on) => {
+    let res: unknown
+    on('tool.call', () => res as never)
+    const time = await begin($, on)
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    const has = async (text: RegExp) => Boolean(await ui.find({ type: 'Text', text }))
+    const run = async (command: string, stdout: string, isError = false) => {
+      res = { result: { stdout, stderr: '', interrupted: false }, text: stdout, ...(isError ? { isError: true } : {}) }
+      await $.tool.call({ tool: 'Bash', command } as never)
+    }
+    await run('ls', outputs.pytest)
+    expect(await ui.find({ key: 'fold-tests' })).toBeFalsy()
+    await run('pytest', outputs.pytest, true)
+    expect(await has(/^6 failed · 1 passed$/)).toBe(true)
+    expect(await has(/test_discount/)).toBe(true)
+    expect(await has(/test_setup/)).toBe(false)
+    expect(await has(/no database/)).toBe(false)
+    await ui.press({ key: 'tests-next' })
+    await ui.press({ key: 'test-5' })
+    expect(await has(/RuntimeError: no database/)).toBe(true)
+    await ui.press({ key: 'test-5' })
+    expect(await has(/RuntimeError: no database/)).toBe(false)
+    await run('pytest', '7 passed in 0.10s')
+    expect(await has(/^✓ 7 passed$/)).toBe(true)
+    expect(await has(/test_setup/)).toBe(false)
+    await time.advance(1_000)
+    await $.session.end({ reason: 'clear' } as never).catch(() => {})
+    expect(await ui.find({ key: 'fold-tests' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('tests run in the background, or with an output cut short, are read from disk', async ($, on) => {
+  const disk: Record<string, string> = { '/t/b1.output': outputs.pytest, '/t/long.txt': outputs.jest }
+  on('fs.stat', (_, e) => ({ value: { size: disk[(e as { path: string }).path]!.length } }) as never)
+  on('fs.read', (_, e) => ({ value: disk[(e as { path: string }).path] }) as never)
+  let result: Record<string, unknown> = { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1', backgroundOutputPath: '/t/b1.output' }
+  on('tool.call', () => ({ result }) as never)
+  const time = await begin($, on)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  await $.tool.call({ tool: 'Bash', command: 'pytest', run_in_background: true } as never)
+  expect(await ui.find({ key: 'fold-tests' })).toBeFalsy()
+  await $.prompt.submit({ text: '<task-id>b1</task-id><status>failed</status><summary>x failed (exit code 1)</summary>', origin: { kind: 'task-notification' } } as never)
+  await time.advance(1_000)
+  expect(await ui.find({ type: 'Text', text: /^6 failed · 1 passed$/ })).toBeTruthy()
+  result = { stdout: 'cut...', stderr: '', interrupted: false, persistedOutputPath: '/t/long.txt' }
+  await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)
+  expect(await ui.find({ type: 'Text', text: /^2 failed · 1 passed$/ })).toBeTruthy()
+  await ui.unmount()
+})

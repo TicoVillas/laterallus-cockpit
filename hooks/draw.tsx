@@ -1,7 +1,7 @@
 // The drawing: one tree for every surface. The desktop gets rings and bars in SVG,
 // the others the same lines in text.
 import type { Elements } from 'claude-code'
-import type { Done, DoneView, Job, Live, Outcome, Plan, Step, Turn, Usage, Wait, Worker } from '../types'
+import type { Done, DoneView, Job, Live, Outcome, Plan, Step, TestRun, TestsView, Turn, Usage, Wait, Worker } from '../types'
 import { CALENDAR_COLOR, CLOCK_COLOR, CODEX_COLOR, COLORS, ICON_H, ICON_W, iconSvg } from './agents'
 import { clock, CROWD, DONE_MAX, doneSlots, isSilent, levelOf, modelText, pace, pageOf, progressOf, short, timeOfDay, visibleWaits, windowed } from './core'
 import type { Level, Pace } from './core'
@@ -25,6 +25,9 @@ export type View = {
   files: FilesState | null
   folds: Record<string, boolean>
   doneView: DoneView
+  // The latest run, null while the session ran none.
+  tests: TestRun | null
+  testsView: TestsView
   isDemo: boolean
   hasCost: boolean
 }
@@ -68,6 +71,7 @@ const RULE = svg(400, 1, `<rect width="400" height="1" fill="${RAIL}"/>`, ' pres
 const workerColor = (w: Worker) => (w.kind === 'codex' ? CODEX_COLOR : COLORS[w.color % COLORS.length]!)
 // Past agents in sight before "Show all".
 const PAST_SHOWN = 5
+const FAILURES_SHOWN = 5
 
 const STATE: Record<Outcome, string> = { running: 'Thinking', ok: '✓ Done', fail: '✗ Failed', cancel: '– Stopped', unknown: '? Check the result' }
 
@@ -120,7 +124,7 @@ const byEnd = (a: { endedAt: number | null }, b: { endedAt: number | null }) => 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const doneCount = (p: Plan) => p.steps.filter(s => s.status === 'completed').length
 
-export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown, act: (a: FilesAct) => unknown, setDone: (d: DoneView) => unknown) {
+export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle: (key: string, isFolded: boolean) => unknown, act: (a: FilesAct) => unknown, setDone: (d: DoneView) => unknown, setTests: (t: TestsView) => unknown) {
   const { Box, Text, Button, Svg } = ui
   const isDesktop = surface === 'desktop'
   const tight = isDesktop ? 'xs' : 0
@@ -232,7 +236,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
 
   // A card: the frame, the title with its count on the right, and the body. With
   // `canFold`, the title folds it.
-  const card = (key: string, title: string, count: string | null, body: unknown, canFold = true, isFoldedFirst = false) => {
+  const card = (key: string, title: string, count: string | null, body: unknown, canFold = true, isFoldedFirst = false, countColor?: string) => {
     const isFolded = canFold && (v.folds[key] ?? isFoldedFirst)
     const name = <Text bold>{canFold ? `${isFolded ? '▸' : '▾'} ${title}` : title}</Text>
     return (
@@ -245,8 +249,25 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
             </Button>
           ) : name,
           count,
+          countColor,
         )}
         {isFolded ? null : (body as JSX.Element)}
+      </Box>
+    )
+  }
+
+  // Where a list goes on past its rows: which are in sight, and the arrows.
+  const pager = (key: string, p: Pick<ReturnType<typeof pageOf>, 'first' | 'shown' | 'prev' | 'next'>, total: number, labels: readonly [string, string], go: (from: string | null) => unknown) => {
+    const n = p.shown.length
+    if (n === 0 || n === total) return null
+    const arrow = (name: string, glyph: string, label: string, to: string | null | undefined) => (
+      <Button key={`${key}-${name}`} label={isDesktop ? label : glyph} dimColor={to === undefined} onPress={() => void (to === undefined ? null : go(to))}>{glyph}</Button>
+    )
+    return (
+      <Box flexDirection="row" alignItems="center" flexShrink={0} gap={1}>
+        <Text size="footnote" dimColor tabular>{`${p.first + 1}${n > 1 ? `–${p.first + n}` : ''} of ${total}`}</Text>
+        {arrow('prev', '▲', labels[0], p.prev)}
+        {arrow('next', '▼', labels[1], p.next)}
       </Box>
     )
   }
@@ -316,9 +337,6 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
   const size = slots > 0 ? slots : doneView.isOpen ? DONE_MAX : 0
   const page = pageOf(done, doneView.from, size)
   const failed = done.filter(w => w.status === 'fail').length
-  const arrow = (key: string, glyph: string, label: string, to: string | null | undefined) => (
-    <Button key={key} label={isDesktop ? label : glyph} dimColor={to === undefined} onPress={() => void (to === undefined ? null : setDone({ ...doneView, from: to }))}>{glyph}</Button>
-  )
   const doneText = (
     <Text size="footnote" wrap="truncate">
       <Text dimColor>{`${slots > 0 ? '' : doneView.isOpen ? '▾ ' : '▸ '}Done · ${done.length}`}</Text>
@@ -334,13 +352,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
             <Button key="done-open" plain label={doneView.isOpen ? 'Hide finished agents' : 'Show finished agents'} onPress={() => void setDone({ round: since, from: null, isOpen: !doneView.isOpen })}>{doneText}</Button>
           )}
         </Box>
-        {size > 0 && done.length > size ? (
-          <Box flexDirection="row" alignItems="center" flexShrink={0} gap={1}>
-            <Text size="footnote" dimColor tabular>{`${page.first + 1}${size > 1 ? `–${page.first + page.shown.length}` : ''} of ${done.length}`}</Text>
-            {arrow('done-prev', '▲', 'Later finished agents', page.prev)}
-            {arrow('done-next', '▼', 'Earlier finished agents', page.next)}
-          </Box>
-        ) : null}
+        {pager('done', page, done.length, ['Later finished agents', 'Earlier finished agents'], from => setDone({ ...doneView, from }))}
       </Box>
     </Box>
   )
@@ -392,6 +404,43 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
     </Box>
   )
 
+  // The latest run of tests: its counts, and the failures by name; a press opens one.
+  const testsCard = (r: TestRun) => {
+    const view: TestsView = v.testsView.run === r.id ? v.testsView : { run: r.id, from: null, open: null }
+    const p = pageOf(r.failures.map((f, i) => ({ ...f, id: String(i) })), view.from, FAILURES_SHOWN)
+    const unit = r.unit === 'packages' ? ' packages' : ''
+    const facts = [r.runner, r.ms === null ? null : r.ms < 1_000 ? `${r.ms}ms` : clock(r.ms), r.skipped > 0 ? `${r.skipped} skipped` : null, `${clock(v.now - r.at)} ago`].filter(Boolean).join(' · ')
+    return card('tests', 'Tests', r.failed > 0 ? `${r.failed} failed · ${r.passed}${unit} passed` : r.passed > 0 ? `✓ ${r.passed}${unit} passed` : 'none ran', [
+      <Box key="run" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate">{facts}</Text></Box>
+        {pager('tests', p, r.failures.length, ['Earlier failures', 'More failures'], from => setTests({ ...view, from, open: null }))}
+      </Box>,
+      ...p.shown.map(f => {
+        const isOpen = view.open === f.id
+        const row = (
+          <Text wrap="truncate">
+            <Text color={RED}>{isOpen ? '▾ ' : '✗ '}</Text>
+            <Text bold={isOpen}>{f.name}</Text>
+            {f.file ? <Text dimColor>{` · ${f.file.split('/').at(-1)}`}</Text> : null}
+          </Text>
+        )
+        return (
+          <Box key={`failure-${f.id}`} flexDirection="column" gap={tight}>
+            <Button key={`test-${f.id}`} plain label={`${isOpen ? 'Close' : 'Open'} ${f.name}`} onPress={() => void setTests({ ...view, open: isOpen ? null : f.id })}>{row}</Button>
+            {isOpen ? (
+              <Box flexDirection="column" paddingLeft={2} gap={tight}>
+                <Text size="footnote" color={RED} wrap="wrap">{f.message || 'The runner printed no error.'}</Text>
+                {f.detail.length > 0 ? (
+                  <Box mono flexDirection="column">{f.detail.map((l, i) => <Text key={`${i}`} size="footnote" dimColor wrap="truncate">{l || ' '}</Text>)}</Box>
+                ) : null}
+              </Box>
+            ) : null}
+          </Box>
+        )
+      }),
+    ], true, false, r.failed > 0 ? RED : r.passed > 0 ? GREEN : undefined)
+  }
+
   const files = v.files ? filesBody(ui, isDesktop, v.now, v.files, act) : null
 
   return (
@@ -412,6 +461,7 @@ export function draw(ui: Ui, surface: string, isWidget: boolean, v: View, toggle
       ) : levels.map(levelLine))}
       {card('tasks', 'Tasks', progress, tasks, false)}
       {files ? card('files', 'Files', files.count, files.body) : null}
+      {v.tests ? testsCard(v.tests) : null}
       {agentsCard}
       {jobs.length > 0
         ? card('jobs', 'Background', `${jobs.filter(j => j.endedAt === null).length} running`, jobs.map(j =>
