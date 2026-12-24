@@ -1,12 +1,10 @@
-<p align="center">
-  <img src="docs/images/banner.png" alt="Laterallus Cockpit: veja o que o Claude Code está fazendo, enquanto ele faz" width="860">
-</p>
+![Laterallus Cockpit: veja o que o Claude Code está fazendo, enquanto ele faz](docs/images/banner.png)
 
 <p align="center"><a href="README.md">English</a> · <b>Português</b></p>
 
 **Laterallus Cockpit** é um mod do [Claude Code](https://code.claude.com): um painel ao vivo ao lado do chat e uma faixa fina acima do prompt. De relance, você sabe em que tarefa o Claude está, quais agentes trabalham, quais arquivos mudam, se os testes passam e quanto resta dos seus limites.
 
-<p align="center"><img src="docs/images/panel.png" alt="O cockpit: pasta, uso, tarefas e arquivos à esquerda; testes e agentes à direita; a faixa embaixo" width="860"></p>
+![O cockpit: pasta, uso, tarefas e arquivos à esquerda; testes e agentes à direita; a faixa embaixo](docs/images/panel.png)
 
 <p align="center"><sub>O painel, dividido em duas colunas para caber aqui, e a faixa. Todas as imagens mostram a demonstração embutida.</sub></p>
 
@@ -38,31 +36,47 @@ A interface do mod é em inglês.
 
 Todos os agentes em atividade, com o que fazem, o modelo, os tokens e uma barra de progresso. Os que terminaram ocupam as vagas que sobram, então dez agentes nunca escondem os que ainda trabalham. As execuções do Codex também aparecem.
 
-<p align="center"><img src="docs/images/agents.png" alt="Onze agentes trabalhando, cada um com sua barra; um deles sem sinal" width="475"></p>
+![Onze agentes trabalhando, cada um com sua barra; um deles sem sinal](docs/images/agents.png)
 
 ### Files (arquivos)
 
 A árvore do projeto, seguindo o Claude: as pastas se abrem sozinhas até o arquivo em uso, e o nome dele se ilumina, roxo na leitura, laranja na escrita e verde no commit. Com marcas do git, linhas alteradas e tamanhos.
 
-<p align="center"><img src="docs/images/files.png" alt="A árvore do projeto com marcas do git; o arquivo que o Claude lê fica roxo" width="475"></p>
+![A árvore do projeto com marcas do git; o arquivo que o Claude lê fica roxo](docs/images/files.png)
 
 ### Tests (testes)
 
 A última execução de testes, de quem quer que tenha partido: quantos falharam e passaram, e cada falha pelo nome. Clique em uma para ler o erro. Funciona com vitest, jest, pytest, cargo, go, bun, deno e `claude plugin test`.
 
-<p align="center"><img src="docs/images/tests.png" alt="Sete testes que falharam, pelo nome, um deles aberto com o erro" width="475"></p>
+![Sete testes que falharam, pelo nome, um deles aberto com o erro](docs/images/tests.png)
 
 ### A faixa
 
 A tarefa atual com o progresso e, abaixo, o que a sessão já usou: tokens do Claude, dos agentes e do Codex, e os seus limites de 5 horas e 7 dias.
 
-<p align="center"><img src="docs/images/band.png" alt="A tarefa atual, uma linha fina, e os tokens e limites" width="840"></p>
+![A tarefa atual, uma linha fina, e os tokens e limites](docs/images/band.png)
 
 **E mais:** a lista de tarefas com o tempo de cada etapa, contexto e limites em anéis que avisam quando vão acabar antes de renovar, comandos em segundo plano, permissões esperando por você e o histórico da sessão. O [guia](docs/guide.md) (em inglês) detalha tudo.
 
 ## Privacidade
 
 Nada sai do seu computador. O mod não usa a rede, não chama modelos e não altera nenhuma ferramenta. Ele mostra a descrição ou o nome do programa de um comando, nunca os argumentos, e não lê o conteúdo dos seus arquivos. O erro de um teste que falha aparece como a ferramenta o imprimiu. O [guia](docs/guide.md#what-it-accesses) lista tudo o que ele lê.
+
+## Atualizar e desinstalar
+
+O Claude Code não atualiza sozinho os plugins instalados de um repositório do GitHub, a menos que você ligue essa opção. Basta uma vez: numa sessão no terminal, digite `/plugin`, abra **Marketplaces**, escolha `laterallus-cockpit` e ligue a atualização automática (auto-update). Vale também para o aplicativo no mesmo computador.
+
+Para atualizar manualmente e depois reiniciar o Claude Code:
+
+```bash
+claude plugin update laterallus-cockpit@laterallus-cockpit
+```
+
+Para remover:
+
+```bash
+claude plugin uninstall laterallus-cockpit@laterallus-cockpit
+```
 
 ## Contribuir
 

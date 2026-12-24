@@ -1,5 +1,13 @@
 {
   "name": "laterallus-cockpit",
-  "owner": { "name": "Tiago Villas" },
-  "plugins": [{ "name": "laterallus-cockpit", "source": "./" }]
+  "description": "Laterallus Cockpit, a live panel that shows what Claude Code is doing: tasks, agents, files, tests and limits.",
+  "owner": {
+    "name": "Tiago Villas"
+  },
+  "plugins": [
+    {
+      "name": "laterallus-cockpit",
+      "source": "./"
+    }
+  ]
 }
