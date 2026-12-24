@@ -4,7 +4,7 @@
 
 **Laterallus Cockpit** é um mod do [Claude Code](https://code.claude.com): um painel ao vivo ao lado do chat e uma faixa fina acima do prompt. De relance, você sabe em que tarefa o Claude está, quais agentes trabalham, quais arquivos mudam, se os testes passam e quanto resta dos seus limites.
 
-![O cockpit: pasta, uso, tarefas e arquivos à esquerda; testes e agentes à direita; a faixa embaixo](docs/images/panel.png)
+![O cockpit: pasta, uso, tarefas e arquivos à esquerda; testes, agentes e comandos em segundo plano à direita; a faixa embaixo](docs/images/panel.png)
 
 <p align="center"><sub>O painel, dividido em duas colunas para caber aqui, e a faixa. Todas as imagens mostram a demonstração embutida.</sub></p>
 
