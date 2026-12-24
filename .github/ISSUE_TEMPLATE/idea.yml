@@ -1,0 +1,16 @@
+name: Idea
+description: Something the cockpit could show or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you miss while Claude works?
+      description: The situation matters more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it look?
+      description: A sketch or a screenshot from another tool is welcome.

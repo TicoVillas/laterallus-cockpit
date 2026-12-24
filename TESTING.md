@@ -2,7 +2,7 @@
 
 ## 1. Demo (75 seconds, no tokens)
 
-Run `/cockpit demo`. Your real session is not touched.
+Run `/cockpit demo`. Your real session is not touched. `/cockpit demo 38` holds it at second 38.
 
 | Time | What you see |
 | --- | --- |

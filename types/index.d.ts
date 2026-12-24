@@ -143,7 +143,7 @@ export type DoneView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'laterallus-progress': {
+    'laterallus-cockpit': {
       now: number
       // Tokens Claude itself spent this session, its agents apart.
       mainTokens: number
@@ -164,6 +164,8 @@ declare module 'claude-code' {
       tests: Shaped<TestRun | null>
       testsView: Shaped<TestsView>
       demoFrom: number | null
+      // Where the demo stands still, in ms; null lets it play.
+      demoHold: number | null
       files: Shaped<Files | null>
       filesView: Shaped<FilesView>
       dirSizes: Record<string, number>
