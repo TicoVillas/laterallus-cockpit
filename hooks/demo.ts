@@ -1,5 +1,5 @@
 // A sample session that goes through every state. It never touches the real one.
-import type { FileNode, Files, Job, Outcome, Plan, Step, Wait, Worker } from '../types'
+import type { FileNode, Files, Job, Outcome, Plan, Step, TestRun, Wait, Worker } from '../types'
 import type { View } from './draw'
 import { FIRST_VIEW } from './files'
 
@@ -47,8 +47,21 @@ function demoFiles(now: number): Files {
   }
 }
 
+// Seven tests fail, then all pass.
+function demoTests(ms: number, at: (s: number) => number): TestRun | null {
+  if (ms < 36 * S) return null
+  const isFixed = ms >= 58 * S
+  const failures = ['opens a folder', 'keeps the order', 'rounds the total', 'reads an empty file', 'shows the last page', 'closes on Escape', 'reports a timeout'].map((name, i) => ({
+    name: `panel > ${name}`,
+    file: 'tests/panel.test.ts',
+    message: `AssertionError: expected ${i + 1} to be ${i + 2}`,
+    detail: ['- Expected', '+ Received', '', `- ${i + 2}`, `+ ${i + 1}`],
+  }))
+  return { id: isFixed ? 'demo-2' : 'demo-1', at: at(isFixed ? 58 : 36), runner: 'vitest', passed: isFixed ? 64 : 57, failed: isFixed ? 0 : 7, skipped: 2, ms: 4_200, unit: 'tests', failures: isFixed ? [] : failures }
+}
+
 // The demo `ms` after it began, with `now` on the real clock.
-export function demoView(ms: number, now: number): Omit<View, 'folds' | 'doneView' | 'hasCost'> {
+export function demoView(ms: number, now: number): Omit<View, 'folds' | 'doneView' | 'testsView' | 'hasCost'> {
   const from = now - ms
   const at = (s: number) => from + s * S
   const is = (s: number) => ms >= s * S
@@ -132,6 +145,7 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'doneVie
     jobs,
     waits,
     trail: [],
+    tests: demoTests(ms, at),
     roundFrom: from,
   }
 }

@@ -10,6 +10,12 @@ export async function probeOpenOutputs($: EngineInterface, paths: string[]): Pro
   return r && r.exitCode === 0 ? new Set(r.stdout.split('\n').filter(Boolean)) : null
 }
 
+// The end of a file, however large.
+export async function readTail($: EngineInterface, path: string, bytes: number): Promise<string> {
+  const { size } = await $.fs.stat(path)
+  return $.fs.read(path, { offset: Math.max(0, size - bytes), length: bytes })
+}
+
 type CodexRecord = {
   id: string
   kindLabel?: string
