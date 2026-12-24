@@ -13,7 +13,7 @@ Run `/cockpit demo`. Your real session is not touched. `/cockpit demo 38` holds 
 | 0:31 | With fewer than 6 at work, finished agents fill the places left; the arrows go through the rest |
 | 0:32 | A server and tests in Background |
 | 0:36 | Tests shows 7 failures, 5 in sight; the arrows go through the rest and a press on one shows its error |
-| 0:40 | A test ends in `?`; the 7-day limit gets ⚠ |
+| 0:40 | A test ends with no result: Background's `Done` line counts it; the 7-day limit gets ⚠ |
 | 0:43 | The build ends in `✗ exit 1` |
 | 0:46 | "Waiting for you" in amber |
 | 0:58 | Tests turns green: 64 passed |

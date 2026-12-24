@@ -42,6 +42,8 @@ export type Job = {
   // Only a shell's: while it runs, some process holds this file open.
   output: string | null
   deadline: number | null
+  // The agent that started it; none where Claude did.
+  owner?: string
   // Only a command that runs tests: the runner it names, or null where its output tells.
   tests?: Runner | null
 }

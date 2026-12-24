@@ -311,7 +311,9 @@ test('a command that ended unannounced is found by the probe, and its result cor
   expect(await ui.find({ type: 'Text', text: /Background/ })).toBeTruthy()
   open = ''
   await time.advance(12_000)
-  // It ended, but nobody said whether it worked: neutral, in sight, never a ✓.
+  // It ended, but nobody said whether it worked: neutral, one press away, never a ✓.
+  expect(await ui.find({ type: 'Text', text: /Done · 1 · 1 without a result/ })).toBeTruthy()
+  await ui.press({ key: 'jobs-done' } as never)
   expect(await ui.find({ type: 'Text', text: /Wait · ended, check the result/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^\? $/ })).toBeTruthy()
   // A result that comes later corrects it.
@@ -319,6 +321,61 @@ test('a command that ended unannounced is found by the probe, and its result cor
   expect(await ui.find({ type: 'Text', text: /Wait · exit 1/ })).toBeTruthy()
   await ui.unmount()
 })
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`an agent's command shows under its name and ends with the result its transcript recorded: ${surface}`, async ($, on) => {
+    const open = new Set(['b1', 'b2', 'b3'])
+    const record = new Map<string, string>()
+    const asked: string[] = []
+    let last = 0
+    on('session.info', () => ({ value: { transcriptPath: '/p/s1.jsonl' } }) as never)
+    on('agent.spawn', () => ({ model: 'claude-sonnet-5-6', agentId: 'ag1' }))
+    on('tool.call', () => {
+      last += 1
+      return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: `b${last}`, backgroundOutputPath: `/t/b${last}.output` } } as never
+    })
+    const time = await begin($, on, argv => {
+      if (argv[2]?.includes('/proc/self/fd')) return [...open].map(id => `/t/${id}.output\n`).join('')
+      if (!argv[2]?.includes('<task-id>')) return ''
+      asked.push(argv[5]!)
+      return argv.slice(6).map(id => record.get(id) ?? '').join('\n')
+    })
+    const write = (id: string, status: string, code: number, at: number) =>
+      record.set(id, JSON.stringify({ type: 'attachment', timestamp: new Date(at).toISOString(), attachment: { prompt: `<task-notification><task-id>${id}</task-id><status>${status}</status><summary>"x" ${status} (exit code ${code})</summary></task-notification>` } }))
+    await $.agent.spawn({ tool_use_id: 'x', prompt: 'p', description: 'Study', subagentType: 'Explore', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-5-6' } as never)
+    for (const name of ['Good run', 'Bad run', 'Left behind']) await $.tool.call({ tool: 'Bash', command: 'x', description: name, run_in_background: true, agentId: 'ag1' } as never)
+    const ui = await $.ui.mount({ ...pane('dock'), surface })
+    const shows = async (text: RegExp) => Boolean(await ui.find({ type: 'Text', text }))
+    expect(await shows(/^3 running$/)).toBe(true)
+    if (surface === 'desktop') expect(await ui.find({ type: 'Svg', props: { alt: 'Running' } } as never)).toBeTruthy()
+
+    // The command is over by its record, but what it left behind still runs.
+    write('b3', 'completed', 0, T0 + 1_000)
+    await time.advance(12_000)
+    expect(await shows(/^3 running$/)).toBe(true)
+
+    open.delete('b1')
+    open.delete('b2')
+    write('b1', 'completed', 0, T0 + 12_000)
+    write('b2', 'failed', 2, T0 + 12_000)
+    await time.advance(6_000)
+    expect(asked.every(o => o === 'ag1')).toBe(true)
+    expect(await shows(/^1 running · 1 done$/)).toBe(true)
+    // The failure stays in sight; the rest is a press away.
+    expect(await shows(/Bad run · exit 2/)).toBe(true)
+    expect(await shows(/Good run/)).toBe(false)
+    await ui.press({ key: 'jobs-done' } as never)
+    expect(await shows(/Good run/)).toBe(true)
+    expect(await shows(/without a result/)).toBe(false)
+
+    // The end of what was left behind is not in the record.
+    await time.advance(30_000)
+    open.delete('b3')
+    await time.advance(6_000)
+    expect(await shows(/1 without a result/)).toBe(true)
+    await ui.unmount()
+  })
+}
 
 test('a permission request shows while it waits and goes when the call runs', async ($, on) => {
   on('tool.check', () => ({ decision: 'ask' }))

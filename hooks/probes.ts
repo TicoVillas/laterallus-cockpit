@@ -1,6 +1,8 @@
 // What events do not carry: processes and the Codex plugin's records.
 import type { EngineInterface } from 'claude-code'
 import type { Outcome, Worker } from '../types'
+import { parseNotice } from './core'
+import type { Notice } from './core'
 
 // Which of these output files some process still holds open. null where there is no
 // telling (no /proc: macOS, Windows).
@@ -8,6 +10,24 @@ export async function probeOpenOutputs($: EngineInterface, paths: string[]): Pro
   const script = '[ -d /proc/self/fd ] || exit 3; all=$(ls -l /proc/[0-9]*/fd 2>/dev/null); for p in "$@"; do case "$all" in *"-> $p"*) printf "%s\\n" "$p";; esac; done'
   const r = await $.process.run(['sh', '-c', script, 'sh', ...paths], { timeoutMs: 5_000 }).catch(() => null)
   return r && r.exitCode === 0 ? new Set(r.stdout.split('\n').filter(Boolean)) : null
+}
+
+// The results the transcript recorded for these tasks, Claude's own or an agent's: a notice
+// that lands mid-turn, or on an agent, reaches no event a mod hears.
+export async function readNotices($: EngineInterface, owner: string | null, ids: string[]): Promise<(Notice & { at: number })[]> {
+  const { transcriptPath } = await $.session.info()
+  if (!transcriptPath || ids.length === 0) return []
+  const script = 'f=$1; o=$2; shift 2; if [ -n "$o" ]; then f=$(find "${f%.jsonl}/subagents" -name "agent-$o.jsonl" 2>/dev/null | head -n 1); fi; [ -f "$f" ] || exit 0; for i in "$@"; do grep -F "<task-id>$i</task-id>" "$f" | grep -F "<status>" | grep -E \'"type": ?"(attachment|queue-operation|user)"\' | head -n 1 | head -c 20000; echo; done'
+  const r = await $.process.run(['sh', '-c', script, 'sh', transcriptPath, owner ?? '', ...ids], { timeoutMs: 5_000 }).catch(() => null)
+  if (!r || r.exitCode !== 0) return []
+  return r.stdout.split('\n').flatMap(line => {
+    const at = Date.parse(/"timestamp": ?"([^"]+)"/.exec(line)?.[1] ?? '')
+    // One line may carry several notices.
+    return line.split('<task-notification>').flatMap(part => {
+      const n = parseNotice(part)
+      return n && ids.includes(n.id) && at ? [{ ...n, at }] : []
+    })
+  })
 }
 
 // The end of a file, however large.

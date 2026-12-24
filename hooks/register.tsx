@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionCost, SessionContextUsage, SessionRateLimit, Timer } from 'claude-code'
 
 import type { FilesView, Heat, Job, Outcome, Runner, Usage, Worker } from '../types'
-import { probeOpenOutputs, readCodexJobs, readTail } from './probes'
+import { probeOpenOutputs, readCodexJobs, readNotices, readTail } from './probes'
 import { applyPlan, codexKind, parseNotice, toolText } from './core'
 import type { Notice } from './core'
 import { COLORS, pickName } from './agents'
@@ -124,18 +124,35 @@ async function tick($: EngineInterface): Promise<void> {
   }
 }
 
-// The end of a shell or monitor nobody announced: on a Team or Enterprise account, a
-// notice that lands mid-turn does not reach a mod the person installed.
+// The end of a shell or monitor nobody announced: an agent's never is, and on a Team or
+// Enterprise account neither is one that lands mid-turn. What the transcript recorded says
+// how it went; without a record, all there is to say is that it ended.
+const UNKNOWN = { status: 'unknown', note: 'ended, check the result' } as const
+// A record may come a little after the end.
+const RECORD_MS = 10 * 60_000
+// Ended this long after its record, it was a process the command left behind, and the
+// record speaks only for the command.
+const LEFT_MS = 30_000
+
 async function followJobs($: EngineInterface, t: number): Promise<void> {
-  const running = (await read($, jobs)).filter(j => j.endedAt === null)
-  for (const j of running) {
-    if (j.deadline !== null && t > j.deadline + 5_000) await endJob($, { id: j.id, status: 'unknown', note: 'ended, check the result' }, t)
-  }
+  const list = await read($, jobs)
+  const running = list.filter(j => j.endedAt === null)
   const shells = running.filter(j => j.output !== null && t - j.startedAt > 5_000)
-  if (shells.length === 0) return
-  const open = await probeOpenOutputs($, shells.map(j => j.output!))
-  if (!open) return
-  for (const j of shells) if (!open.has(j.output!)) await endJob($, { id: j.id, status: 'unknown', note: 'ended, check the result' }, t)
+  const open = shells.length > 0 ? await probeOpenOutputs($, shells.map(j => j.output!)) : null
+  const isOver = (j: Job) => (j.deadline !== null && t > j.deadline + 5_000) || (open !== null && shells.includes(j) && !open.has(j.output!))
+  const over = running.filter(isOver)
+  // Those with nothing to probe end only by their record.
+  const blind = running.filter(j => !over.includes(j) && (j.output === null || (open === null && shells.includes(j))))
+  const late = list.filter(j => j.endedAt !== null && j.status === 'unknown' && t - j.endedAt < RECORD_MS)
+  const asked = [...over, ...blind, ...late]
+  if (asked.length === 0) return
+  const owners = [...new Set(asked.map(j => j.owner ?? null))]
+  const notices = (await Promise.all(owners.map(o => readNotices($, o, asked.filter(j => (j.owner ?? null) === o).map(j => j.id)).catch(() => [])))).flat()
+  for (const j of asked) {
+    const n = notices.find(x => x.id === j.id)
+    if (n && (blind.includes(j) || (j.endedAt ?? t) - n.at < LEFT_MS)) await endJob($, n, t)
+    else if (over.includes(j)) await endJob($, { id: j.id, ...UNKNOWN }, t)
+  }
 }
 
 async function followCodex($: EngineInterface, t: number): Promise<void> {
@@ -648,7 +665,7 @@ export const register: Register = (on, options) => {
         const output = kind === 'shell' ? str(out.backgroundOutputPath) : null
         const deadline = kind === 'monitor' && ms > 0 && !out.persistent ? t + ms : null
         const runner = kind === 'shell' ? testCommand(String(args.command ?? '')) : undefined
-        const job: Job = { id: task, kind, title, startedAt: t, endedAt: null, status: 'running', note: null, output, deadline, ...(runner === undefined ? {} : { tests: runner }) }
+        const job: Job = { id: task, kind, title, startedAt: t, endedAt: null, status: 'running', note: null, output, deadline, ...(loop ? { owner: loop } : {}), ...(runner === undefined ? {} : { tests: runner }) }
         await update($, jobs, list => capped([...list.filter(j => j.id !== task), job]))
       }
       // One that fails its tests ends in an error, with its output all the same.

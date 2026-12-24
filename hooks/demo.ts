@@ -95,11 +95,14 @@ export function demoView(ms: number, now: number): Omit<View, 'folds' | 'doneVie
     ...CROWD.flatMap(([name, end], i) => worker({ id: `e${i}`, name, color: i, title: `Check batch ${i + 1}`, action: 'Reading the items', step: nested }, 19 + i / 4, end, 'ok')),
   ]
 
-  const job = (id: string, title: string, kind: Job['kind'], a: number, b: number, status: Outcome, note: string | null): Job[] =>
-    is(a) ? [{ id, title, kind, startedAt: at(a), endedAt: is(b) ? at(b) : null, status: is(b) ? status : 'running', note: is(b) ? note : null, output: null, deadline: null }] : []
+  const job = (id: string, title: string, kind: Job['kind'], a: number, b: number, status: Outcome, note: string | null, owner?: string): Job[] =>
+    is(a) ? [{ id, title, kind, startedAt: at(a), endedAt: is(b) ? at(b) : null, status: is(b) ? status : 'running', note: is(b) ? note : null, output: null, deadline: null, ...(owner ? { owner } : {}) }] : []
   const jobs = [
     ...job('ja', 'Local server', 'shell', 32, 9_999, 'ok', null),
     ...job('jb', 'Integration tests', 'shell', 33, 40, 'unknown', 'ended, check the result'),
+    // Two of an agent's own.
+    ...job('jd', 'Load the fixtures', 'shell', 34, 39, 'ok', null, 'e6'),
+    ...job('je', 'Replay the old runs', 'shell', 35, 47, 'ok', null, 'e6'),
     ...job('jc', 'Build', 'shell', 34, 43, 'fail', 'exit 1'),
   ]
 

@@ -20,8 +20,8 @@ Everything the cockpit shows, what it reads and where it falls short. For the sh
 - **Files:** the project's tree with git marks, lines changed and sizes. It shows 15 rows, and more on demand. A press opens a folder; two presses open a file in its default app. It follows Claude and its agents: the folders above a file they touch open, the rows move to it and a light runs across its name, purple when read, orange when written, green when committed. About 10 seconds after the last touch, the folders the mod opened close again; yours stay as you left them. The buttons at the top go up a folder, come back, show or hide hidden files, switch sizes and ages, show only the files touched this session, fold the tree, stop following and refresh. The choices for hidden files, sizes and following are kept for your next sessions.
 - **Tests:** shows up once a command runs tests: how many failed and passed in the latest run, and the failures by name, 5 at a time. A press on one shows its error. It reads the output of vitest, jest, pytest, cargo, go, bun, deno and `claude plugin test`, alone or behind a package script, in the foreground or the background, by Claude or an agent. A run whose output has no summary, as when a filter cuts it, does not show, and tests started by a script of your own are not recognized.
 - **Agents:** this round's agents and Codex runs. Every one at work shows, in fewer lines each when there are more than 6. The finished ones fill the places left up to 6, at most 4 at a time; the arrows go through the rest. With 6 or more at work only their count shows, and a press lists them. A round starts with each request of yours.
-- **Background:** commands, monitors and workflows.
-- **Task history:** past lists and finished background commands.
+- **Background:** commands, monitors and workflows, under whoever started them. A failure stays in sight until your next request; the others go to one line, `Done`, that opens. `?` marks one that ended with no recorded result, such as a process a command left behind.
+- **Task history:** past lists and the background commands of earlier requests.
 - **Agent history:** agents and Codex runs from earlier rounds.
 
 **Marks:** `●` running, `✓` worked, `✗` failed, `–` stopped, `?` ended without reporting a result.
@@ -38,12 +38,13 @@ The current task, with its progress bar, and, under a thin rule, one line with w
 
 ## What it accesses
 
-It only watches: it changes and blocks no tool, uses no network and calls no model. For the Files card it lists the folders in sight, runs read-only git commands, checks when changed files were last written, and measures folders with `du`; it never reads a file's contents, and opens one only when you press it twice. For the Tests card it reads what a test command printed, from the file Claude Code saved when it ran in the background or was cut short, and keeps the errors only for the session. It runs `ls` and `grep` to read the Codex plugin's records and, on Linux, `/proc` to learn whether a background command ended. Of a command it shows the description or the program's name, never the arguments.
+It only watches: it changes and blocks no tool, uses no network and calls no model. For the Files card it lists the folders in sight, runs read-only git commands, checks when changed files were last written, and measures folders with `du`; it never reads a file's contents, and opens one only when you press it twice. For the Tests card it reads what a test command printed, from the file Claude Code saved when it ran in the background or was cut short, and keeps the errors only for the session. It runs `ls` and `grep` to read the Codex plugin's records and, on Linux, `/proc` to learn whether a background command ended. For how it ended, it searches the session's own transcript for that command's notice. Of a command it shows the description or the program's name, never the arguments.
 
 ## Known limits
 
-- On a Team or Enterprise account, notices that land mid-turn do not reach mods you installed. A command that ends that way shows `?` until its result arrives; a workflow may look active until it is stopped or the conversation is cleared.
-- The `/proc` check works on Linux only.
+- Notices of an agent's commands, and on a Team or Enterprise account those that land mid-turn, do not reach mods. The panel finds them in the transcript, a few seconds later.
+- The `/proc` check works on Linux only. Elsewhere, a command ends in the panel when its notice is recorded, even if it left a process running.
+- The crab and the rings rest when your system asks for less motion; the app's own motion setting does not reach them.
 - The Files card sees changes made outside Claude within about 10 seconds. Folder sizes are measured once, until you refresh, and never for your home folder or above. After a shell command, the files lit are those git lists as changed and that were written since it began, so one you save meanwhile lights up too; files a command only reads, or that git ignores, do not. With over 300 changed files, or outside git, commands light nothing.
 - When Claude itself writes twice in a row in another git repository, the tree goes there; the home button brings it back.
 - The names are lit but still in the terminal, with more than four at once, when the window is in the background, and when you ask for less motion.
