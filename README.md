@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/images/banner.png" alt="Laterallus Cockpit: see what Claude Code is doing, while it does it" width="860">
-</p>
+![Laterallus Cockpit: see what Claude Code is doing, while it does it](docs/images/banner.png)
 
 <p align="center">
   <a href="https://github.com/TicoVillas/laterallus-cockpit/actions/workflows/check.yml"><img src="https://github.com/TicoVillas/laterallus-cockpit/actions/workflows/check.yml/badge.svg" alt="Checks"></a>
@@ -13,7 +11,7 @@
 
 **Laterallus Cockpit** is a [Claude Code](https://code.claude.com) mod: a live panel beside the chat, and a slim band above the prompt. One look tells you which task Claude is on, which agents are working, which files are changing, whether the tests pass and how much of your limits is left.
 
-<p align="center"><img src="docs/images/panel.png" alt="The cockpit: folder, usage, tasks and files on the left; tests, agents and finished agents on the right; the band below" width="860"></p>
+![The cockpit: folder, usage, tasks and files on the left; tests, agents and finished agents on the right; the band below](docs/images/panel.png)
 
 <p align="center"><sub>The panel, split in two columns to fit here, and the band. All images show the built-in demo.</sub></p>
 
@@ -43,25 +41,25 @@ Restart Claude Code and the panel opens by itself, in the desktop app (Code tab)
 
 Every agent at work, with what it is doing, its model, its tokens and a progress bar. The finished ones fill the places left, so ten agents never bury the ones still running. Codex runs show up too.
 
-<p align="center"><img src="docs/images/agents.png" alt="Eleven agents at work, each with its bar; one is marked as giving no signal" width="475"></p>
+![Eleven agents at work, each with its bar; one is marked as giving no signal](docs/images/agents.png)
 
 ### Files
 
 Your project's tree, following Claude: folders open on their own up to the file in use, and its name lights up, purple when read, orange when written, green when committed. With git marks, lines changed and sizes.
 
-<p align="center"><img src="docs/images/files.png" alt="The project tree with git marks; the file Claude is reading is lit in purple" width="475"></p>
+![The project tree with git marks; the file Claude is reading is lit in purple](docs/images/files.png)
 
 ### Tests
 
 The latest test run, whoever started it: how many failed and passed, and each failure by name. Press one to read its error. Works with vitest, jest, pytest, cargo, go, bun, deno and `claude plugin test`.
 
-<p align="center"><img src="docs/images/tests.png" alt="Seven failed tests listed by name, one open with its error" width="475"></p>
+![Seven failed tests listed by name, one open with its error](docs/images/tests.png)
 
 ### The band
 
 The current task with its progress, then what the session has used: tokens by Claude, by its agents and by Codex, and your 5-hour and 7-day limits.
 
-<p align="center"><img src="docs/images/band.png" alt="The current task, a thin line, and the tokens and limits" width="840"></p>
+![The current task, a thin line, and the tokens and limits](docs/images/band.png)
 
 **And also:** the task list with the time each step took, context and limits as rings that warn when you will run out before the reset, background commands, permission requests waiting for you, and the history of the session. The [guide](docs/guide.md) covers it all.
 
@@ -79,13 +77,15 @@ The full list is in the [guide](docs/guide.md#known-limits).
 
 ## Update and uninstall
 
-```bash
-claude plugin marketplace update laterallus-cockpit
-```
+Claude Code does not update plugins from a GitHub marketplace on its own, unless you turn that on. Do it once: in a terminal session, run `/plugin`, open **Marketplaces**, choose `laterallus-cockpit` and turn on auto-update. It counts for the desktop app on the same computer too.
+
+To update by hand, then restart Claude Code:
 
 ```bash
 claude plugin update laterallus-cockpit@laterallus-cockpit
 ```
+
+To remove it:
 
 ```bash
 claude plugin uninstall laterallus-cockpit@laterallus-cockpit
