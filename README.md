@@ -11,7 +11,7 @@
 
 **Laterallus Cockpit** is a [Claude Code](https://code.claude.com) mod: a live panel beside the chat, and a slim band above the prompt. One look tells you which task Claude is on, which agents are working, which files are changing, whether the tests pass and how much of your limits is left.
 
-![The cockpit: folder, usage, tasks and files on the left; tests, agents and finished agents on the right; the band below](docs/images/panel.png)
+![The cockpit: folder, usage, tasks and files on the left; tests, agents and background commands on the right; the band below](docs/images/panel.png)
 
 <p align="center"><sub>The panel, split in two columns to fit here, and the band. All images show the built-in demo.</sub></p>
 
