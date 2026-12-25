@@ -4,7 +4,7 @@ import type { TestBody } from 'claude-code/testing'
 import { applyPlan, codexKind, doneSlots, pace, pageOf, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
 import { demoView } from './demo'
 import type { FileNode, Worker } from '../types'
-import { changedPaths, claim, FIRST_VIEW, isCommit, litRows, openDirs, parseLines, parseStatus, reveal, rowsOf, settle, sizeText, windowOf } from './files'
+import { changedPaths, claim, dirname, FIRST_VIEW, inside, isCommit, litRows, openDirs, parseLines, parseStatus, reveal, rowsOf, settle, sizeText, slashed, windowOf } from './files'
 import { materialOf } from './file-icons'
 import * as outputs from './test-outputs'
 import { parseTests, testCommand } from './test-results'
@@ -121,6 +121,17 @@ describe('rules', () => {
 })
 
 describe('files', () => {
+  test('Windows paths take `/`; elsewhere `\\` is part of a name', () => {
+    expect(slashed('d:\\work\\shop\\src\\a.ts')).toBe('D:/work/shop/src/a.ts')
+    expect(slashed('\\\\server\\share\\a.ts')).toBe('//server/share/a.ts')
+    expect(slashed('/work/odd\\name.ts')).toBe('/work/odd\\name.ts')
+    expect(inside(slashed('D:\\work\\shop'), slashed('D:\\work\\shop\\src\\a.ts'))).toBe(true)
+    expect(inside(slashed('D:\\work\\shop'), slashed('D:\\work\\shopping\\a.ts'))).toBe(false)
+    expect(dirname('/work/a.ts')).toBe('/work')
+    // The top is its own parent, so a walk up ends there.
+    for (const [path, up] of [['D:/work', 'D:/'], ['D:/', 'D:/'], ['//server/share/a', '//server/share'], ['//server/share', '//server/share'], ['/work', '/'], ['/', '/']] as const) expect(dirname(path)).toBe(up)
+  })
+
   test('git status marks files and their folders, from a subfolder of the repository too', () => {
     const out = ['## main...origin/main [ahead 2, behind 1]', ' M app/src/a.ts', '?? app/new/', 'R  app/b.ts', 'app/old.ts', ' D app/src/gone.ts', '!! app/dist/', ' M other/x.ts', ''].join('\0')
     const s = parseStatus(out, '/r/app', 'app/')
@@ -642,6 +653,55 @@ test('the Files card follows Claude: an edit, a command, a commit, another repos
   // The buttons' choices are kept for the next session.
   await ui.press({ key: 'files-column' })
   expect(kept.files).toEqual({ showHidden: false, column: 'age', isLive: true })
+  await ui.unmount()
+})
+
+test('on Windows the Files card follows an edit and another repository, and shows a file in Explorer', async ($, on) => {
+  const node = (name: string, kind: 'file' | 'dir' = 'file') => ({ name, kind, size: 1, mtimeMs: T0, isLink: false })
+  const disk: Record<string, ReturnType<typeof node>[]> = {
+    'D:/work/shop': [node('src', 'dir'), node('b.ts')],
+    'D:/work/shop/src': [node('deep', 'dir')],
+    'D:/work/shop/src/deep': [node('a.ts')],
+    'D:/work/api': [node('main.go')],
+  }
+  const ran: string[][] = []
+  // As Windows gives it, the drive's letter in either case.
+  on('session.root', () => ({ value: 'd:\\work\\shop' }) as never)
+  // The engine makes the path its own system's.
+  on('fs.list', (_, e) => ({ value: disk[(e as { path: string }).path.replace(/\\/g, '/').replace(/^.*(?=D:\/)/, '')] ?? [] }) as never)
+  on('tool.call', () => ({ result: {} }) as never)
+  const time = await begin($, on, argv => {
+    ran.push(argv)
+    return argv.includes('--show-toplevel') ? 'D:/work/api\n' : argv.includes('status') ? '## main\0 M src/deep/a.ts\0' : ''
+  })
+  await time.advance(1_000)
+  const ui = await $.ui.mount({ ...pane('dock'), surface: 'desktop' })
+  const shows = async (key: string) => (await ui.find({ key })) !== undefined
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  expect(await has(/^shop$/)).toBe(true)
+
+  await $.tool.call({ tool: 'Edit', file_path: 'D:\\work\\shop\\src\\deep\\a.ts', old_string: 'a', new_string: 'b' } as never)
+  await time.advance(100)
+  expect(await shows('gleam:D:/work/shop/src/deep/a.ts')).toBe(true)
+  await time.advance(12_000)
+  expect(await shows('open:D:/work/shop/src/deep/a.ts')).toBe(false)
+
+  // Opening could run a script there, so the second press only shows where the file is.
+  await ui.press({ key: 'open:D:/work/shop/b.ts' })
+  await ui.press({ key: 'open:D:/work/shop/b.ts' })
+  expect(ran.filter(a => a[0] === 'explorer.exe')).toEqual([['explorer.exe', '/select,', 'D:\\work\\shop\\b.ts']])
+  expect(ran.some(a => a.join(' ').includes('xdg-open'))).toBe(false)
+
+  for (let i = 0; i < 2; i++) {
+    await $.tool.call({ tool: 'Write', file_path: 'D:\\work\\api\\main.go', content: '' } as never)
+    await time.advance(100)
+  }
+  expect(await has(/^api$/)).toBe(true)
+  await ui.press({ key: 'files-home' })
+  expect(await has(/^shop$/)).toBe(true)
+  await ui.press({ key: 'files-up' })
+  await ui.press({ key: 'files-up' })
+  expect(await has(/^D:$/)).toBe(true)
   await ui.unmount()
 })
 
