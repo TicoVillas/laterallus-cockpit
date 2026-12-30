@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
+import type { Register } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 import { applyPlan, codexKind, doneSlots, pace, pageOf, parseNotice, progressOf, span, toolText, visibleWaits, windowed } from './core'
 import { demoView } from './demo'
@@ -8,6 +9,7 @@ import { changedPaths, claim, dirname, FIRST_VIEW, inside, isCommit, litRows, op
 import { materialOf } from './file-icons'
 import * as outputs from './test-outputs'
 import { parseTests, testCommand } from './test-results'
+import { isWaiting } from './heads-up'
 
 const T0 = Date.UTC(2026, 11, 22, 12, 0, 0)
 const H = 3_600_000
@@ -293,7 +295,7 @@ async function begin($: Api, on: On, stdoutOf: (argv: string[]) => string = () =
   on('store.get', (_, e) => ({ value: kept[e.key] }) as never)
   on('store.set', (_, e) => {
     kept[e.key] = e.value
-    return { value: undefined } as never
+    return { value: undefined }
   })
   const time = mock.clock(on, { now: T0 })
   on('command.register', () => ({ value: { command: 'cockpit' } }))
@@ -911,4 +913,54 @@ test('tests run in the background, or with an output cut short, are read from di
   await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)
   expect(await ui.find({ type: 'Text', text: /^2 failed · 1 passed$/ })).toBeTruthy()
   await ui.unmount()
+})
+
+const aboveProps = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 90, scroll: { offset: 0, bodyRows: 11 }, view: {} }
+const HEADS_UP = 'cc-plugin-you-should-know'
+
+const headsUp = (name: string) => ({
+  name,
+  register: ((on) => {
+    on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+      const { Box, Text, Button, Markdown } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column">
+          <Box flexDirection="row"><Text>Heads <Text bold>up</Text></Text><Button key="x" label="Dismiss" onPress={() => {}} /></Box>
+          <Markdown text={'**Title**\n\n- one\n- two'} />
+          <Box flexDirection="row"><Button key="ok" label="Understood" onPress={() => $.ui.toast('ok')} /></Box>
+        </Box>
+      )
+    })
+  }) as Register,
+})
+
+test('the Heads up card gets a Copy after its own buttons, with all its words', { plugins: [headsUp(HEADS_UP)] }, async ($, on) => {
+  const copied: unknown[] = []
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.copy', (_, e) => {
+    copied.push({ text: e.text, surface: e.surface })
+    return { value: { isCopied: true } }
+  })
+  const card = await $.ui.mount({ plugin: HEADS_UP, component: 'AbovePrompt', props: aboveProps, surface: 'desktop' } as never)
+  await card.press({ plugin: 'laterallus-cockpit', key: 'copy-heads-up' })
+  await card.press({ plugin: HEADS_UP, key: 'ok' })
+  expect(copied).toEqual([{ text: 'Heads up\n**Title**\n\n- one\n- two', surface: 'desktop' }])
+  expect(toasts).toEqual(['Copied', 'ok'])
+})
+
+test("another mod's card is left as it came", { plugins: [headsUp('someone-else')] }, async $ => {
+  const card = await $.ui.mount({ plugin: 'someone-else', component: 'AbovePrompt', props: aboveProps, surface: 'desktop' } as never)
+  expect((await card.findAll({ type: 'Button' })).length).toBe(2)
+})
+
+test('the band gives its room to a Heads up card that waits for an answer', () => {
+  const text = { type: 'Text', props: {}, children: ['Dismissed.'] } as never
+  const asking = { type: 'Box', props: {}, children: [{ type: 'Button', props: { key: 'ok', label: 'Understood' } }] } as never
+  expect(isWaiting([{ plugin: HEADS_UP, tree: asking }])).toBe(true)
+  expect(isWaiting([{ plugin: HEADS_UP, tree: text }])).toBe(false)
+  expect(isWaiting([{ plugin: 'someone-else', tree: asking }])).toBe(false)
 })

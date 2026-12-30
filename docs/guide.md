@@ -32,6 +32,8 @@ Everything the cockpit shows, what it reads and where it falls short. For the sh
 
 The current task, with its progress bar, and, under a thin rule, one line with what the session has used: the tokens spent by Claude, by its agents and by Codex, then how much of the 5-hour and 7-day limits is gone. Tokens are new input, cache writes and output, not cache reads. A limit changes color as it fills, and ⚠ means it runs out before it resets. Agents have their rows in the panel.
 
+When Claude Code's own **Heads up** card opens there, the cockpit adds a **Copy** button beside the card's own, which puts its whole text on your clipboard. The band steps aside until you answer the card.
+
 ## Options
 
 `showCost` (off): shows Claude Code's dollar estimate. Within your plan's included usage it is not a charge.
@@ -43,6 +45,7 @@ It only watches: it changes and blocks no tool, uses no network and calls no mod
 ## Known limits
 
 - Notices of an agent's commands, and on a Team or Enterprise account those that land mid-turn, do not reach mods. The panel finds them in the transcript, a few seconds later.
+- The Copy button follows how Claude Code draws the Heads up card today. If that changes, the button may go missing; the card itself keeps working.
 - The `/proc` check works on Linux only. Elsewhere, a command ends in the panel when its notice is recorded, even if it left a process running.
 - The crab and the rings rest when your system asks for less motion; the app's own motion setting does not reach them.
 - The Files card sees changes made outside Claude within about 10 seconds. Folder sizes are measured once, until you refresh, and never for your home folder or above. After a shell command, the files lit are those git lists as changed and that were written since it began, so one you save meanwhile lights up too; files a command only reads, or that git ignores, do not. With over 300 changed files, or outside git, commands light nothing.
