@@ -12,6 +12,7 @@ import type { View } from './draw'
 import { claim, dirname, FIRST_VIEW, HEAT_MS, inside, isCommit, reveal, ROWS, ROWS_MAX, settle, slashed } from './files'
 import { committedSince, homeOf, measureDir, openFile, readFiles, repoOf, writtenSince } from './files-io'
 import type { FilesAct } from './files-view'
+import { isHeadsUp, isWaiting, withButton, wordsOf } from './heads-up'
 import { OUTPUT_MAX, parseTests, testCommand } from './test-results'
 
 const PANE = 'laterallus-cockpit'
@@ -716,4 +717,21 @@ export const register: Register = (on, options) => {
     const below = e.props.hasSurvey ? await next(e) : null
     return band($.ui.resolve(e) as never, e.surface === 'desktop' && !e.props.hasSurvey, v, below)
   })
+
+  // Selecting the card's text by hand can leave its buttons out of reach, so it gets a Copy.
+  on('ui.render', { component: 'AbovePrompt', plugin: '*' }, async ($, e, next) => {
+    const card = await next(e)
+    if (!isHeadsUp(e.plugin)) return card
+    const { Button } = $.ui.resolve(e)
+    const copy = (
+      <Button key="copy-heads-up" label="Copy" onPress={async press => {
+        const done = await $.ui.copy({ text: wordsOf(card), surface: press.surface })
+        $.ui.toast(done.isCopied ? 'Copied' : 'Could not copy')
+      }} />
+    )
+    return withButton(card, copy) ?? card
+  })
+
+  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) =>
+    next(isWaiting(e.props.rows) ? { ...e, props: { ...e.props, rows: e.props.rows.filter(r => r.plugin !== PANE) } } : e))
 }

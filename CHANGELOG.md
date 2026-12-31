@@ -2,6 +2,11 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.2.0
+
+- Claude Code's Heads up card has a **Copy** button beside its own, which copies the whole text.
+- While that card waits for an answer, the band steps aside so its buttons stay within reach.
+
 ## 2.1.2
 
 - The same panel on Windows, with or without Git's Unix tools: folder sizes, Codex runs, and how and when each background command ended.
